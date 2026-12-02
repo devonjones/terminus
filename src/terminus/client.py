@@ -21,10 +21,13 @@ import tempfile
 import time
 
 import numpy as np
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from PIL import Image
+
+from . import rpc1
 
 CONTROL_PORT = 4700
 RTSP_PORT = 4554
@@ -62,6 +65,8 @@ def load_key(pem_path):
 
 
 class Seestar:
+    rpc = None  # plaintext until authenticate() arms rpc1 (firmware 10.03)
+
     def __init__(self, host, pem_path):
         self.host = host
         try:
@@ -102,6 +107,7 @@ class Seestar:
         except OSError:
             pass
         self.buf = ""
+        self.rpc = None  # armed by authenticate() on firmware 10.03
         self.s = socket.socket()
         self.s.settimeout(10)
         try:
@@ -146,7 +152,7 @@ class Seestar:
         if params is not None:
             msg["params"] = params
         try:
-            self.s.sendall((json.dumps(msg) + "\r\n").encode())
+            self.s.sendall((rpc1.wrap(self.rpc, json.dumps(msg), method) + "\r\n").encode())
         except OSError:
             if not _retry:
                 raise
@@ -161,10 +167,10 @@ class Seestar:
             if not line:
                 continue
             try:
-                r = json.loads(line)
-            except json.JSONDecodeError:
+                r = json.loads(rpc1.unwrap(self.rpc, line))
+            except (ValueError, InvalidTag):  # JSONDecodeError is a ValueError
                 continue
-            if r.get("id") == cid:
+            if isinstance(r, dict) and r.get("id") == cid:
                 return r
         return {"timeout": method}
 
@@ -176,7 +182,10 @@ class Seestar:
         if not challenge:
             return False
         vr = self.call("verify_client", verify_params(self.key, challenge))
-        return verified(vr)
+        if not verified(vr):
+            return False
+        self.rpc = rpc1.arm(self.key, challenge, vr)
+        return True
 
     # ---- mount -----------------------------------------------------------
     def equ_coord(self):

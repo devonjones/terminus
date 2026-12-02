@@ -3,7 +3,8 @@
 Strictly passive. On the control port (4700) it sends three requests:
 `get_verify_str`, `verify_client` to sign that challenge with the interop key
 (SEESTAR_PEM), and `get_device_state`, which firmware 9.75 ignores until the
-client has verified. The scope closes a socket that is quiet for ~16 s, so a
+client has verified. On firmware 10.03 verify_client also arms rpc1, and every
+later request and reply is an encrypted record (see rpc1.py). The scope closes a socket that is quiet for ~16 s, so a
 keepalive goes every KEEPALIVE_S: `get_verify_str` unkeyed, a pi_status state
 read once verified (a new challenge undoes the verification).
 Everything else comes from the events the scope pushes on the same socket
@@ -34,6 +35,7 @@ import json
 import logging
 import math
 import os
+import signal
 import socket
 import threading
 import time
@@ -41,6 +43,9 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from cryptography.exceptions import InvalidTag
+
+from . import rpc1
 from .client import load_key, verified, verify_params
 
 log = logging.getLogger(__name__)
@@ -146,8 +151,9 @@ class Poller:
         self.cid = 1000
         self.pending = None  # (id, sent at) of the outstanding get_device_state
         self.key = key  # interop key: verify each session before asking for the state
-        self.challenge_id = self.verify_id = self.challenge = None
+        self.challenge_id = self.verify_id = self.challenge = self.signed = None
         self.authed = self.auth_failed = False
+        self.rpc = None  # rpc1 session, armed by verify_client on firmware 10.03
 
     def send(self, method, params=None):
         if method not in ALLOWED_METHODS:  # the passive guarantee, enforced here
@@ -156,13 +162,13 @@ class Poller:
         msg = {"id": self.cid, "method": method}
         if params is not None:
             msg["params"] = params
-        self.s.sendall((json.dumps(msg) + "\r\n").encode())
+        self.s.sendall((rpc1.wrap(self.rpc, json.dumps(msg), method) + "\r\n").encode())
         return self.cid
 
     def handle(self, line, now):
         try:
-            d = json.loads(line)
-        except ValueError:
+            d = json.loads(rpc1.unwrap(self.rpc, line))
+        except (ValueError, InvalidTag):  # bad JSON, or an rpc1 record that will not open
             return
         if not isinstance(d, dict):
             return
@@ -186,6 +192,8 @@ class Poller:
                 self.verify_id = None
                 self.authed = verified(d)
                 self.auth_failed = not self.authed
+                if self.authed:
+                    self.rpc = rpc1.arm(self.key, self.signed, d)
             elif self.pending is not None and d.get("id") == self.pending[0]:
                 self.pending = None
                 if isinstance(d.get("result"), dict):
@@ -198,7 +206,7 @@ class Poller:
         self.s = socket.create_connection((self.host, self.port), timeout=10)
         self.s.settimeout(1.0)
         self.buf, self.pending, self.refused = b"", None, False
-        self.challenge = self.verify_id = None
+        self.challenge = self.verify_id = self.signed = self.rpc = None
         self.authed, self.auth_failed = self.key is None, False
         self.challenge_id = self.send("get_verify_str") if self.key is not None else None
         opened = time.time()
@@ -222,7 +230,7 @@ class Poller:
                 raise TimeoutError(f"no sign-in in {VERIFY_TIMEOUT_S}s")
             if self.challenge:
                 self.verify_id = self.send("verify_client", verify_params(self.key, self.challenge))
-                self.challenge = None
+                self.signed, self.challenge = self.challenge, None
             if self.hold_s and now - opened > self.hold_s:
                 return
             if now - max(opened, self.cache.last_heard) > DEAD_S:
@@ -633,7 +641,16 @@ def serve(host, port=9877, poll_s=30.0, on_desk_deg=10.0, pem=None):
             pass
 
     log.info("serving :%s/metrics for scope %s", port, host)
+    # As the container's PID 1 the default SIGTERM action never applies, so docker
+    # stop waited out its grace period and killed it (exit 137). Exit cleanly instead.
+    if threading.current_thread() is threading.main_thread():  # tests serve from a thread
+        signal.signal(signal.SIGTERM, _stop)
     ThreadingHTTPServer(("", port), Handler).serve_forever()
+
+
+def _stop(signum, frame):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a repeat TERM must not interrupt the exit
+    raise SystemExit(0)
 
 
 def main_env(args=None):
