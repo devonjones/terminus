@@ -56,6 +56,20 @@ def test_device_state_becomes_metrics():
     assert _value(out, "seestar_state_last_success_timestamp_seconds") == 1000.0
 
 
+def test_charger_status_is_a_state_set_apart_from_power_connected():
+    # 2026-12-08 08:01: power connected, but the charger held off at -7 C
+    pi = {"charge_online": True, "charger_status": "Cold", "battery_temp_type": "low"}
+    out = render(_poller({"pi_status": pi})[0], now=1010.0)
+    assert _value(out, "seestar_charging") == 1 and _value(out, "seestar_power_connected") == 1
+    assert _value(out, 'seestar_charger_status{status="Cold"}') == 1
+    assert _value(out, 'seestar_charger_status{status="Charging"}') == 0
+    assert _value(out, 'seestar_battery_temp_type{status="low"}') == 1
+    assert _value(out, 'seestar_battery_temp_type{status="normal"}') == 0
+    out = render(_poller({"pi_status": {"charger_status": "Trickle"}})[0], now=1010.0)
+    assert _value(out, 'seestar_charger_status{status="Trickle"}') == 1  # unknown to the spec
+    assert "seestar_battery_temp_type" not in out  # absent field, no series
+
+
 @pytest.mark.parametrize(
     "angle, on_desk",
     # measured 2026-10-19: upright, on two sides, rolled ~10 deg, on the wedge
