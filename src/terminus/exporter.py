@@ -58,6 +58,9 @@ DEAD_S = 30  # nothing at all heard for this long, keepalives included: reconnec
 STATE_TIMEOUT_S = 120
 VERIFY_TIMEOUT_S = 8  # an unanswered sign-in counts as a failure
 ALPACA_PORT = 32323
+# pi_status enums from seestar-spec catalog/control/events/PiStatus.yaml (firmware 9.31).
+CHARGER_STATUSES = ("Charging", "Discharging", "Full", "Cool", "Warm", "Cold", "Hot", "Unknown")
+BATTERY_TEMP_TYPES = ("normal", "high", "low")
 ALPACA_TIMEOUT_S = 10
 # The scope can refuse a control connection (an Alert, code 429, and a hang-up), and
 # the phone app needs one. So the exporter holds its connection for HOLD_S out of
@@ -524,6 +527,21 @@ def render(cache, now=None, poll_s=30.0, on_desk_deg=10.0, native_every_s=NATIVE
     m("seestar_battery_temp_celsius", pi.get("battery_temp"), "battery temperature")
     m("seestar_board_temp_celsius", pi.get("temp"), "board temperature")
     m("seestar_charging", pi.get("charge_online"), "1 when external power is connected")
+    m("seestar_power_connected", pi.get("charge_online"), "1 when external power is connected")
+    # State sets over seestar-spec's PiStatus enums; a value outside them still shows as 1.
+    for name, key, known, help_ in (
+        ("seestar_charger_status", "charger_status", CHARGER_STATUSES, "charger state"),
+        (
+            "seestar_battery_temp_type",
+            "battery_temp_type",
+            BATTERY_TEMP_TYPES,
+            "battery temp class",
+        ),
+    ):
+        value = pi.get(key)
+        if isinstance(value, str):
+            for status in dict.fromkeys((*known, value)):
+                m(name, status == value, f"1 for the {help_} the scope reports", {"status": status})
     m("seestar_overtemp", pi.get("is_overtemp"), "1 when the board reports overtemperature")
     m("seestar_battery_overtemp", pi.get("battery_overtemp"), "1 when the battery is too hot")
 
