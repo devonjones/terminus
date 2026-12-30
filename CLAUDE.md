@@ -21,11 +21,13 @@ are git-ignored; keep it that way, and never print or log key material.
 
 ## Beads (issue tracker)
 
-Beads state lives in `.beads/` in **JSONL-only mode** (`no-db: true`, no SQLite,
-no Dolt). As with uranometria: **beads-only changes commit and push directly to
-`main`**, separate from code commits — never route a `.beads/` change through a
-PR branch, and never mix code + beads in one commit. Create issues with
-`bd create` (prefix `terminus`).
+Beads state lives in an **embedded Dolt** store in `.beads/embeddeddolt/`
+(git-ignored), synced with `bd dolt pull` / `bd dolt push` to `refs/dolt/data` on
+`origin`. Run `bd dolt push` after any bead change. Bead changes make **no git
+commits**: there is no tracked `issues.jsonl` (an ad-hoc `bd export` is ignored
+and will drift), so there are no beads-only commits to `main`. Never run
+`bd init`, `bd migrate` or `bd import` here. Create issues with `bd create`
+(prefix `terminus`).
 
 ## Everything else
 

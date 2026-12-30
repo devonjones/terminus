@@ -85,7 +85,7 @@ or eslint already enforces, or type errors tsc catches.
 | **P3** | Advisory — deferrable with a beads ticket |
 
 P1 findings are not deferrable. Defer P2/P3 by creating a beads issue
-(`bd create`, JSONL mode) and linking it in the reply.
+(`bd create`, then `bd dolt push`) and linking it in the reply.
 
 ## Standard of proof
 
