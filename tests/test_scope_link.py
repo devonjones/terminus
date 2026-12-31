@@ -4,6 +4,7 @@ import json
 import socket
 import threading
 import time
+from contextlib import nullcontext
 
 import numpy as np
 import pytest
@@ -633,11 +634,42 @@ REFUSED_BEFORE_DETOURS = [
 class _SloppyMount(_Mount):
     """Lands 0.55 deg off every goto, which `_goto_wait` accepts, each time in a new direction."""
 
+    first_turn = 0.0
+
     def goto(self, ra, dec):
+        turn = np.radians(self.first_turn + 137.5 * len(self.gotos))
         super().goto(ra, dec)
-        turn = np.radians(137.5 * len(self.gotos))
         off_ra = 0.55 * np.cos(turn) / np.cos(np.radians(dec)) / 15
         self.rd = (float((ra + off_ra) % 24), float(dec + 0.55 * np.sin(turn)))
+
+
+def _record_flight(monkeypatch, ptr):
+    """The pointings the mount really reaches, the start included."""
+    flown, wait = [ptr.sc.rd], ptr._goto_wait
+
+    def record(*args):
+        wait(*args)
+        flown.append(ptr.sc.rd)
+
+    monkeypatch.setattr(ptr, "_goto_wait", record)
+    return flown
+
+
+def _flown_paths(sky, flown):
+    """Every way the mount could have moved between them, as (az, alt) arrays."""
+    t = np.linspace(0, 1, 200)
+    late, early = np.maximum(0, 2 * t - 1), np.minimum(1, 2 * t)
+    for (ra0, dec0), (ra1, dec1) in zip(flown, flown[1:], strict=False):
+        dra = (ra1 - ra0 + 12) % 24 - 12
+        for i, j in ((t, t), (early, late), (late, early)):  # together, RA first, Dec first
+            yield sky.radec_to_altaz((ra0 + dra * i) % 24, dec0 + (dec1 - dec0) * j)
+
+
+def _closest_to_sun(sky, flown):
+    sun = sky.sun()
+    return min(
+        ang_sep(a, e, *sun) for path in _flown_paths(sky, flown) for a, e in zip(*path, strict=True)
+    )
 
 
 @pytest.mark.parametrize("mount_type", [_Mount, _SloppyMount])
@@ -647,31 +679,36 @@ def test_a_detour_reaches_what_was_refused(monkeypatch, when, start, target, mou
     What is checked is the path the mount flies, sampled apart from the planner's code."""
     _morning(monkeypatch, when)
     sky = Sky(40.0, -105.0)
-    sun = sky.sun()
     mount = mount_type(tuple(map(float, sky.altaz_to_radec(*start))))
     ptr = Pointer(mount, sky, 30.0, 5.0)
     ptr.MIN_ALT_DEG = 0.0
-    flown = [mount.rd]
-    wait = ptr._goto_wait
-
-    def record(*args):
-        wait(*args)
-        flown.append(mount.rd)
-
-    monkeypatch.setattr(ptr, "_goto_wait", record)
+    flown = _record_flight(monkeypatch, ptr)
     az, alt = ptr.point_to(*target)
     assert ang_sep(az, alt, *target) < 0.6
-    t = np.linspace(0, 1, 200)
-    late, early = np.maximum(0, 2 * t - 1), np.minimum(1, 2 * t)
-    for (ra0, dec0), (ra1, dec1) in zip(flown, flown[1:], strict=False):
-        dra = (ra1 - ra0 + 12) % 24 - 12
-        if mount_type is _Mount:
+    assert _closest_to_sun(sky, flown) >= 30.0
+    assert min(alts.min() for _az, alts in _flown_paths(sky, flown)) >= -1.1
+    if mount_type is _Mount:
+        for (ra0, dec0), (ra1, dec1) in zip(flown, flown[1:], strict=False):
+            dra = (ra1 - ra0 + 12) % 24 - 12
             assert abs(dra) < 1e-9 or abs(dec1 - dec0) < 1e-9, "one axis at a time"
             assert abs(dra) <= 6.0 + 1e-9, "the mount could go the other way round"
-        for i, j in ((t, t), (early, late), (late, early)):  # together, RA first, Dec first
-            path = sky.radec_to_altaz((ra0 + dra * i) % 24, dec0 + (dec1 - dec0) * j)
-            assert min(ang_sep(a, e, *sun) for a, e in zip(*path, strict=True)) >= 30.0
-            assert min(path[1]) >= -1.1
+
+
+@pytest.mark.parametrize("first_turn, stops", [(0, False), (180, True), (240, True)])
+def test_a_bad_landing_near_the_pole_cannot_swing_the_tube_at_the_sun(
+    monkeypatch, first_turn, stops
+):
+    """0.55 deg off at Dec 87 is 11 deg of RA. Moving Dec first from there passed 26 deg
+    from the Sun on a route planned at 33, before each leg was checked in every axis order."""
+    sky = _morning(monkeypatch, "2026-09-08T13:26:00Z")
+    mount = _SloppyMount(tuple(map(float, sky.altaz_to_radec(1.82, 37.10))))
+    mount.first_turn = first_turn
+    ptr = Pointer(mount, sky, 30.0, 5.0)
+    ptr.MIN_ALT_DEG = 0.0
+    flown = _record_flight(monkeypatch, ptr)
+    with pytest.raises(SunGuard, match="stopped being safe") if stops else nullcontext():
+        ptr.point_to(123.65, 13.58)
+    assert _closest_to_sun(sky, flown) >= 30.0
 
 
 def test_a_detour_that_only_just_clears_the_cone_is_refused(monkeypatch):

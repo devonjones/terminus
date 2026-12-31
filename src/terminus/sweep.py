@@ -874,7 +874,13 @@ class Pointer:
                 if here is None:
                     raise PointingUnreadable("lost the pointing mid-route; refusing to continue")
                 self._sun_check(*self.sky.radec_to_altaz(*here))
-                if self.route_min_sep(here, waypoints[i:]) < self.cone:
+                # From where it landed the leg to `wp` moves BOTH axes a little, so
+                # the mount may take them together or either one first. Near a pole
+                # that matters: 0.55 deg off at Dec 87 is 11 deg of RA, and Dec
+                # first carries all of it down to the equator (26 deg from the Sun
+                # on a route planned at 33, simulated 2026-12-31).
+                corners = ([], [(wp[0], here[1])], [(here[0], wp[1])])
+                if min(self.route_min_sep(here, c + waypoints[i:]) for c in corners) < self.cone:
                     raise SunGuard(
                         f"the {log_name} route stopped being safe partway "
                         f"(leg {i + 1} of {len(waypoints)}); the Sun has moved or the "

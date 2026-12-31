@@ -1453,10 +1453,12 @@ declination or in RA, travel, then come in (`Pointer.detours`). Over 480 plans (
 slews that needed a route, each with a floor of −5° and of 0°) the old planner refused 22 and the new
 one 1, with the same 30° cone. They had been route shapes nobody had offered, not a cone too wide.
 
-**A route planned at the cone's edge is flown inside it.** A goto counts as arrived 0.6° off
-(`ARRIVE_DEG`), so a detour planned at 30.5° flew at 29.75° in simulation. Detours therefore have to
-clear the cone by that much more, and one slew of the six on the ticket stays refused for it.
-Ordinary routes are still planned to the bare cone.
+**A route is flown from where the mount landed, not from its waypoint.** A goto counts as arrived 0.6°
+off (`ARRIVE_DEG`), and near a pole that is many degrees of RA: 0.55° at Dec 87 is 11°. If the mount
+then moves Dec first, the whole error comes down to the equator with it. A route planned at 33° from
+the Sun flew at 26° in simulation. No fixed margin bounds that, so before every leg `point_to` checks
+the way to the next waypoint in every axis order, from the pointing it reads back. Detours also have
+to clear the cone by `ARRIVE_DEG`, and one slew of the six on the ticket stays refused for it.
 
 ---
 
