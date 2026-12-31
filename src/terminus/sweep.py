@@ -889,7 +889,7 @@ class Pointer:
             direct = self.path_min_sep(now, target, margin=0.0)
             needs = self.cone + self.landing_error([target])
             why = f"a direct slew could pass {direct:.1f} deg from the Sun and needs {needs:.1f}"
-            if direct >= needs:  # it was refused for its length
+            if self.path_min_sep(now, target) >= self.cone:  # refused for its length only
                 far = abs(wrap_ra(target[0] - now[0]))
                 why = f"a direct slew would turn {far:.1f} h in RA and might go the long way round"
             turned = ""

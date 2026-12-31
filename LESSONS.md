@@ -1475,9 +1475,10 @@ stays in the rectangle between start and target: if the Sun is in it, no single 
 its edges come nearest.
 
 **Near 12 h of RA nobody knows which way round the mount goes** (terminus-9ml). The path check
-takes the short way. So with the Sun up a single goto never turns more than `MAX_RA_LEG_H` (6 h);
-further than that is driven in legs. It cost no refusals in 401 simulated slews, only extra gotos.
-Which way it does go has not been measured.
+takes the short way. So with the Sun up a single goto turns at most `MAX_RA_LEG_H` (6 h); further
+than that is driven in legs. In 500 simulated slews that cost extra gotos and no refusals; a review
+found one refusal, 30.3° from the Sun and 11 h from the target, where no route had room to start.
+Which way the mount does go has not been measured.
 
 **A tube just outside the cone does not get free by waiting** (terminus-48h). The mount tracks, so its
 distance from the Sun hardly changes: 31.40° became 31.46° in two hours. With the landing margin some

@@ -981,7 +981,9 @@ def test_neither_leg_over_the_top_goes_far_round_in_ra(monkeypatch):
     halfway = 10.0
 
     def seps(self, rd0, rd1, margin=None):
-        return halfway if 115.0 in (round(rd0[0] * 15.0), round(rd1[0] * 15.0)) else 90.0
+        ends = {round(rd0[0] * 15.0), round(rd1[0] * 15.0)}
+        # The direct way is clear of the cone, though not by a whole landing error.
+        return halfway if 115 in ends else 30.1 if ends == {200, 30} else 90.0
 
     monkeypatch.setattr(Pointer, "path_min_sep", seps)
     with pytest.raises(SunGuard, match=r"would turn 11\.3 h in RA and might go the long way"):
