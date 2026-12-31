@@ -46,6 +46,8 @@ loads only on first use. Prefer the module-qualified spelling shown above —
 own.
 """
 
+from astropy.utils import iers
+
 # The photo-first modules. Exported both as modules (the documented spelling)
 # and by name below. None of them imports torch, transformers or Hugin at module
 # level, so this stays cheap and dependency-free.
@@ -83,6 +85,11 @@ from .plan import (
     seed_columns,
 )
 from .sweep import Pointer, Sky, SunGuard, ang_sep, classify, obstruction_type, run_sweep
+
+# Telescope computers are often offline. By default astropy refuses Earth-rotation
+# data over 30 days old, and then the Sun cannot be placed: no pointing, no park.
+# Old predictions put the Sun within 0.01 deg.
+iers.conf.auto_max_age = None
 
 __version__ = "0.4.0"
 __all__ = [
