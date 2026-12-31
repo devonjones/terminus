@@ -96,7 +96,12 @@ const HOST = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
 // argument must have the shape the sidecar expects before it is forwarded.
 function registerIpc(sc: Sidecar, win: () => BrowserWindow | undefined) {
   const handle = (channel: string, fn: (...args: unknown[]) => unknown) =>
-    ipcMain.handle(channel, (e, ...args) => (fromOurPage(e), fn(...args)));
+    ipcMain.handle(channel, (e, ...args) => {
+      fromOurPage(e);
+      // The page stays up during the closing park; nothing it asks may follow that.
+      if (stopping) throw new Error("terminus is closing");
+      return fn(...args);
+    });
   const shortString = (v: unknown, what: string) => {
     if (typeof v !== "string" || v.length === 0 || v.length > 64)
       throw new Error(`${what} must be a short string`);

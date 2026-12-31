@@ -542,7 +542,11 @@ describe("lifecycle", () => {
     expect(e.preventDefault).toHaveBeenCalledTimes(2);
     expect(h.stopSidecar).toHaveBeenCalledOnce();
     expect(h.app.quit).not.toHaveBeenCalled();
+    expect(() => h.handlers.get("scope:point")!(ourPage, 90, 40)).toThrow("closing");
+    expect(h.request).not.toHaveBeenCalled();
 
+    proc.emit("exit", 0, null);
+    expect(h.showErrorBox).not.toHaveBeenCalled(); // the exit was asked for
     parked();
     await vi.waitFor(() => expect(h.app.quit).toHaveBeenCalled());
     // Even if the engine had to be killed and has not reported its exit yet.

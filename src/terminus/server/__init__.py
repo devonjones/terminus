@@ -12,8 +12,9 @@ DNS rebinding. That matters because this port will eventually move a telescope.
 
 The sidecar exits when its stdin closes, and parks the scope on the way out. The
 parent holds the other end of the pipe, so if the Electron main process dies the
-sidecar still parks. On Windows a kill is TerminateProcess and runs no handler,
-so stdin is the shutdown path that works on every OS.
+sidecar still parks, except on Windows, which ends the sidecar with it
+(terminus-21a). A kill there runs no handler either, so stdin is the shutdown
+path that works on every OS.
 
 Routes (payload shapes: schema.json beside this file):
   GET  /health            {"ok": true, "version": ...}, the UI/sidecar version handshake
@@ -607,7 +608,9 @@ def _shutdown(server):
                 log.exception("the closing park failed: the telescope may still be open")
                 raise
             finally:
-                server.scope.close()
+                # Unlink first: a slew still waiting for the lock must not reopen the arm.
+                scope, server.scope = server.scope, scopes.NoScope()
+                scope.close()
     finally:
         try:
             server.jobs.stop()

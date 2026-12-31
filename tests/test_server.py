@@ -967,6 +967,7 @@ def test_shutdown_parks_first_and_every_step_survives_a_failure(failing):
     else:
         server_module._shutdown(server)
     assert calls == ["park", "unlink", "stop", "close"]
+    assert server.scope.link == "none", "a slew queued behind the park must find no telescope"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
