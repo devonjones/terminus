@@ -92,21 +92,28 @@ class NoScope:
         pass
 
 
-# One empty file per telescope in the sites folder, from the link until terminus has parked
-# it and let go. Whatever ends the engine first leaves it, and the app warns (main.ts).
+# One file per telescope in the sites folder, from the link until terminus has parked
+# it and let go. Whatever ends the engine first leaves it, and the app warns (main.ts). It
+# holds the engine's process id: an engine still parking after an app crash must not clear
+# the note of the one that has linked the telescope since.
 OPEN = "telescope-open-"
 
 
 def note_open(root, host):
     try:
-        open(os.path.join(root, OPEN + host), "w").close()
+        with open(os.path.join(root, OPEN + host), "w") as f:
+            f.write(str(os.getpid()))
     except OSError as e:
         raise SeestarError(f"could not record that the telescope is open: {e.strerror}") from e
 
 
 def note_parked(root, host):
+    note = os.path.join(root, OPEN + host)
     try:
-        os.remove(os.path.join(root, OPEN + host))
+        with open(note) as f:
+            ours = f.read() == str(os.getpid())
+        if ours:
+            os.remove(note)
     except FileNotFoundError:  # the user answered the app's warning
         pass
     except OSError:  # parked all the same; the app warns once too often

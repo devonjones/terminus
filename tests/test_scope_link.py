@@ -223,6 +223,19 @@ def test_disconnecting_nothing_keeps_an_earlier_engines_note(linked, tmp_path):
     assert note.exists()
 
 
+def test_a_good_park_leaves_another_engines_note_and_bears_its_own_gone(linked, tmp_path, caplog):
+    s, _ = linked
+    note = tmp_path / (scopes.OPEN + "10.5.2.65")
+    call(s, "POST", "/scope/connect", {"host": "10.5.2.65"})
+    note.write_text("1")  # an engine started since has linked the same telescope
+    assert call(s, "POST", "/scope/disconnect", {})[0] == 200
+    assert note.read_text() == "1"
+    call(s, "POST", "/scope/connect", {"host": "10.5.2.65"})
+    note.unlink()  # the user answered the app's warning
+    assert call(s, "POST", "/scope/disconnect", {})[0] == 200
+    assert "could not clear" not in caplog.text
+
+
 def test_a_note_that_cannot_be_written_or_cleared(linked, tmp_path):
     """Unwritten refuses the link; uncleared does not undo a good park."""
     s, made = linked

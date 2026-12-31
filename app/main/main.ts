@@ -24,6 +24,11 @@ const sitesDir = () => path.join(app.getPath("userData"), "sites");
 // One file per telescope the engine linked and has not since parked and let go of
 // (server/scope.py, OPEN). Any left once the engine is gone: say so.
 const OPEN = "telescope-open-";
+const WHAT_TO_DO =
+  "Check that its arm is closed. If it is still moving, let it finish. If it is open in daylight, " +
+  "cover it, or turn the whole telescope so that it faces away from the Sun. Do not park it from " +
+  "another app while it is uncovered in daylight: that may swing it past the Sun. Once it is " +
+  "covered, or after dark, connect to it in terminus and press Park.";
 let warning = false;
 
 async function warnIfLeftOpen() {
@@ -38,9 +43,7 @@ async function warnIfLeftOpen() {
         detail:
           `terminus stopped before it could confirm that the telescope at ${file.slice(OPEN.length)} ` +
           "was parked, or is still parking it. The Sun can destroy an open telescope's camera. " +
-          "Check that its arm is closed. If it is open in daylight, cover it or turn it away from " +
-          "the Sun by hand. Do not park it from another app: that may swing it past the Sun.\n\n" +
-          `Log: ${logPath()}`,
+          `${WHAT_TO_DO}\n\nLog: ${logPath()}`,
         buttons: ["It is closed", "Remind me next time"],
         defaultId: 1,
         cancelId: 1,
@@ -51,7 +54,7 @@ async function warnIfLeftOpen() {
     dialog.showErrorBox(
       "The telescope may still be open",
       `terminus could not check or clear its record of it: ${(e as Error).message}\n\n` +
-        "If you used a telescope, check that its arm is closed.",
+        `If you used a telescope: ${WHAT_TO_DO}`,
     );
   } finally {
     warning = false;

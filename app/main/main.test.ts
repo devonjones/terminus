@@ -462,8 +462,18 @@ describe("lifecycle", () => {
 
     it("is told of each telescope", async () => {
       h.readdirSync.mockReturnValue(["telescope-open-a", "telescope-open-b"]);
+      h.showMessageBox.mockResolvedValueOnce({ response: 1 });
+      h.showMessageBox.mockResolvedValueOnce({ response: 0 });
       await boot();
-      expect(h.showMessageBox).toHaveBeenCalledTimes(2);
+      const told = (h.showMessageBox.mock.calls as unknown as [{ detail: string }][]).map(
+        ([box]) => box.detail,
+      );
+      expect(told).toEqual([
+        expect.stringContaining("the telescope at a was"),
+        expect.stringContaining("the telescope at b was"),
+      ]);
+      const b = path.join(path.dirname(note), "telescope-open-b");
+      expect(h.rmSync.mock.calls).toEqual([[b, { force: true }]]);
     });
 
     it("quits after the answer if asked to while the start-up warning was up", async () => {
