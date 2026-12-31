@@ -238,22 +238,26 @@ class Seestar:
         return self.call("scope_move_to_horizon")
 
     def polar_error(self):
-        """The scope's own last polar-alignment error (total, x, y) in degrees, or None.
-
-        As old as that alignment: it does not know if the mount was moved since.
-        """
-        r = self.call("get_3p_pa_state").get("result")
-        e = r.get("pa_error") if isinstance(r, dict) else None
+        """The polar error (total, x, y) in degrees the scope reports now, or None if it has none."""
+        reply = self.call("get_3p_pa_state")
+        if not isinstance(reply.get("result"), dict):
+            raise SeestarError(f"the scope did not report its polar alignment: {reply}")
+        e = reply["result"].get("pa_error")
         return (e["total"], e["x"], e["y"]) if e else None
 
     def solve(self, timeout=60):
         """Plate solve the live star view: where the tube points, (ra_hours, dec_deg) in ICRS.
 
-        Method behaviour is from github.com/zmerlynn/seestar-spec (static analysis of 9.31).
-        Code 0 only means the solver answered, so `state` decides. Until the new solve
-        begins, the scope still returns the previous result: ignore it until it changes.
+        Built from github.com/zmerlynn/seestar-spec (static analysis of firmware 9.31), which is
+        in two minds about whether the answer is JNow or J2000; this takes JNow.
         """
-        old = self.call("get_solve_result").get("result")
+        # The scope may still hold the last solve's answer: note it, so it is not taken for this one's.
+        reply = self.call("get_solve_result")
+        old = reply.get("result")
+        if not isinstance(old, dict) and reply.get("code") != 215:  # 215: no solve data
+            raise SeestarError(f"the scope did not say what it last solved: {reply}")
+        if old and old.get("state") == "solving":
+            raise SeestarError("the scope is already plate solving; try again when it is done")
         started = self.call("start_solve")
         if not _zero(started.get("code")):
             raise SeestarError(f"the scope refused to plate solve: {started}")

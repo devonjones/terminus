@@ -146,21 +146,22 @@ def _solve_check(sc, sky, rd):
         raise SeestarError(f"--solve needs stars: wait until the Sun is below {NIGHT_SUN_ALT:.0f}")
     if rd is None or is_stowed(rd):
         raise SeestarError("--solve needs the arm open and pointing at clear sky")
-    polar_err = sc.polar_error()
-    if polar_err:
-        print(
-            "scope's last polar alignment: off by {:.2f} deg (x {:+.2f}, y {:+.2f});\n"
-            "  out of date if the mount was moved since".format(*polar_err)
-        )
-    else:
-        print("scope's last polar alignment: none stored")
+    try:
+        err = sc.polar_error()
+        text = "off by {:.2f} deg (x {:+.2f}, y {:+.2f})".format(*err) if err else "not reported"
+    except SeestarError as e:
+        text = f"could not be read ({e})"
+    print(f"polar alignment, by the scope's own account: {text}")
     try:
         set_channel(sc, night=True)
         before = sc.equ_coord()
         solved = sc.solve()
         mount = sc.equ_coord()
     finally:
-        sc.stop_view()
+        try:
+            sc.stop_view()
+        except (OSError, SeestarError) as e:  # must not hide why the solve failed
+            print(f"warning: could not stop the view ({e})", file=sys.stderr)
     if before is None or mount is None:
         raise SeestarError("the mount did not report where it points; nothing to compare")
     was, said, true = (sky.radec_to_altaz(*c) for c in (before, mount, solved))
