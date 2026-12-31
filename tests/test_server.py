@@ -974,7 +974,15 @@ def test_a_slew_that_waited_its_turn_is_refused_once_the_app_is_closing(serve):
     s = serve()
     moved = []
     s.scope = types.SimpleNamespace(point=lambda *a: moved.append(a))
-    s.closing = True
+
+    class Lock:
+        def __enter__(self):
+            s.closing = True  # the shutdown starts while the slew waits
+
+        def __exit__(self, *exc):
+            pass
+
+    s.linking = Lock()
     status, answer = call(s, "POST", "/scope/point", {"az": 90, "alt": 40})
     assert status >= 400 and "closing" in answer["error"]
     assert moved == []
