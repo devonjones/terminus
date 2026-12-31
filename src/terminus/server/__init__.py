@@ -598,19 +598,18 @@ def _shutdown(server):
     """Park first: the telescope outranks a half-done build. Each later step
     still runs if the one before it fails."""
     try:
-        # After any park or disconnect already under way: never two at once.
-        with server.linking:
-            try:
-                server.scope.park()
-                if server.scope.link != "none":
-                    scopes.note_parked(server.sites_root, server.scope.host)
-            except Exception:  # the app only sees the engine go; the note makes it warn
-                log.exception("the closing park failed: the telescope may still be open")
-                raise
-            finally:
-                # Unlink first: a slew still waiting for the lock must not reopen the arm.
-                scope, server.scope = server.scope, scopes.NoScope()
-                scope.close()
+        # After any park or disconnect already under way: never two at once. Never
+        # released: a request still waiting for the scope must not reopen the arm.
+        server.linking.acquire()
+        try:
+            server.scope.park()
+            if server.scope.link != "none":
+                scopes.note_parked(server.sites_root, server.scope.host)
+        except Exception:  # the app only sees the engine go; the note makes it warn
+            log.exception("the closing park failed: the telescope may still be open")
+            raise
+        finally:
+            server.scope.close()
     finally:
         try:
             server.jobs.stop()
