@@ -138,6 +138,12 @@ def test_disconnect_parks_then_unlinks(linked):
     assert st["scope"] == {"link": "none", "host": None}
 
 
+def test_disconnecting_with_nothing_linked_is_fine(linked):
+    s, made = linked
+    code, st = call(s, "POST", "/scope/disconnect", {})
+    assert code == 200 and st["scope"]["link"] == "none" and not made
+
+
 def test_a_second_engine_waits_for_the_first_to_let_go(linked, serve, tmp_path):  # noqa: F811
     """The first may be parking after its app crashed (terminus-4q8)."""
     s, made = linked

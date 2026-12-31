@@ -100,16 +100,18 @@ def crash(app, url):
     app.kill()
     app.wait(10)
     say("the app was killed; engine still serving:", serving(url))
-    if not claimed():
-        say("RESULT: another engine could have taken the telescope")
-        return 1
+    held = claimed()
     # The engine serves until it has parked, so once it is gone there is no more to see.
     while time.time() - asked < STOW_S + 60 and "stowed" not in seen and serving(url):
+        held = held and claimed()
         time.sleep(0.5)
     time.sleep(1)  # for the mock's last line to arrive
     say("seconds after the crash:", {k: round(seen[k] - asked, 1) for k in ("parking", "stowed") if k in seen})  # fmt: skip
     if "stowed" not in seen:
         say("RESULT: the engine did NOT park after the app crashed")
+        return 1
+    if not held:
+        say("RESULT: another engine could have taken the telescope during the park")
         return 1
     if ctypes.windll.kernel32.WaitForSingleObject(engine, 30_000) or claimed():
         say("RESULT: the engine parked, but did not exit and let go of the telescope")

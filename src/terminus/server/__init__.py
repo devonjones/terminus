@@ -452,7 +452,8 @@ class _Handler(BaseHTTPRequestHandler):
                 scopes.note_parked(sv.sites_root, sv.scope.host)
             sv.scope.close()
             sv.scope = scopes.NoScope()
-            sv.claim.close()
+            if sv.claim:  # nothing was linked: parking and letting go are no-ops
+                sv.claim.close()
         log.info("scope unlinked")
         self._send(200, sv.snapshot())
 
