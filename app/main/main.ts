@@ -259,6 +259,10 @@ function createWindow() {
       webSecurity: true,
     },
   });
+  // Windows cannot be asked to wait by an app with no window, so both a close and a
+  // shutdown keep this one until the engine has parked the scope and gone.
+  win.on("close", (e) => holdForPark(e, win));
+  win.on("query-session-end", (e) => holdForPark(e, win));
   win.loadFile(indexHtml);
   return win;
 }
@@ -338,20 +342,24 @@ if (!app.requestSingleInstanceLock()) {
     });
 }
 
-app.on("window-all-closed", () => app.quit());
-app.on("before-quit", () => (quitting = true));
-// Hold the quit until the sidecar has exited and any warning is answered.
-app.on("will-quit", (e) => {
+// Keep the app until the sidecar has exited (parked, unless it had to be killed) and any
+// warning is answered.
+function holdForPark(e: Electron.Event, win?: BrowserWindow) {
   if (warning) return e.preventDefault();
   const proc = sidecar?.proc;
   if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
   e.preventDefault();
   if (stopping) return;
-  stopping = true;
+  stopping = quitting = true;
+  win?.setTitle("terminus: closing, and parking the telescope if one is linked");
   stopSidecar(proc, SCOPE_MOTION_MS)
     .finally(() => {
       sidecar = undefined;
       return warnIfLeftOpen();
     })
     .finally(() => app.quit());
-});
+}
+
+app.on("window-all-closed", () => app.quit());
+app.on("before-quit", () => (quitting = true));
+app.on("will-quit", (e) => holdForPark(e));

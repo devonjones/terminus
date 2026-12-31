@@ -21,6 +21,7 @@ const h = vi.hoisted(() => {
   return {
     app,
     handlers: new Map<string, (...a: unknown[]) => unknown>(),
+    windowEvents: new Map<string, (...a: unknown[]) => unknown>(),
     showErrorBox: vi.fn(),
     startSidecar: vi.fn(),
     stopSidecar: vi.fn(async () => {}),
@@ -46,6 +47,8 @@ vi.mock("electron", () => ({
   BrowserWindow: class {
     static getAllWindows = () => [];
     loadFile = vi.fn();
+    setTitle = vi.fn();
+    on = (event: string, fn: (...a: unknown[]) => unknown) => h.windowEvents.set(event, fn);
   },
   dialog: {
     showErrorBox: h.showErrorBox,
@@ -527,6 +530,26 @@ describe("lifecycle", () => {
       h.app.emit("will-quit", after);
       expect(after.preventDefault).not.toHaveBeenCalled();
     });
+  });
+
+  it.each(["close", "query-session-end"])("holds a window's %s until the park", async (event) => {
+    await boot();
+    let parked!: () => void;
+    h.stopSidecar.mockReturnValueOnce(new Promise<void>((r) => (parked = r)));
+    const e = { preventDefault: vi.fn() };
+    h.windowEvents.get(event)!(e);
+    h.windowEvents.get("query-session-end")!(e); // Windows may ask again
+    expect(e.preventDefault).toHaveBeenCalledTimes(2);
+    expect(h.stopSidecar).toHaveBeenCalledOnce();
+    expect(h.app.quit).not.toHaveBeenCalled();
+
+    parked();
+    await vi.waitFor(() => expect(h.app.quit).toHaveBeenCalled());
+    // Even if the engine had to be killed and has not reported its exit yet.
+    const after = { preventDefault: vi.fn() };
+    h.windowEvents.get("close")!(after);
+    h.app.emit("will-quit", after);
+    expect(after.preventDefault).not.toHaveBeenCalled();
   });
 
   it("lets the quit through once the sidecar has exited", async () => {

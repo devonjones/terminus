@@ -1,6 +1,6 @@
 """Windows: end the session under the app, as a shutdown does, and time the park.
 
-    python packaging/probe_session_end.py      (from the repo root, after `npm run build`)
+    python packaging/probe_session_end.py      [--after-close]   (repo root, after `npm run build`)
 
 Sends the window WM_QUERYENDSESSION and, if it agrees, WM_ENDSESSION. A real
 shutdown then also ends the engine after about 5 s, which this cannot do.
@@ -60,6 +60,7 @@ def main():
     user32 = ctypes.WinDLL("user32")
     user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     user32.SendMessageW.restype = ctypes.c_ssize_t
+    user32.PostMessageW.argtypes = user32.SendMessageW.argtypes
     session = os.path.join(os.environ["APPDATA"], "terminus", "dev", "session.json")
     if os.path.exists(session):
         os.remove(session)
@@ -84,6 +85,9 @@ def main():
         with urllib.request.urlopen(req, timeout=60) as r:
             say("linked:", r.read()[:160])
         asked = time.time()
+        if "--after-close" in sys.argv:  # close the window, then shut down during the park
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+            time.sleep(3)
         agreed = user32.SendMessageW(hwnd, 0x0011, 0, 0)  # WM_QUERYENDSESSION, shutdown
         say("WM_QUERYENDSESSION answered", agreed, "(1: go ahead, 0: wait)")
         if agreed:

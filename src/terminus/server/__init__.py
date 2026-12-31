@@ -536,6 +536,16 @@ def _stop_on_eof(server):
         server.shutdown()
 
 
+def _outlive_the_app():
+    """Windows ends processes in order of level, ordinary apps (0x280) first. Go
+    after them, so that this one can park while the app holds the shutdown."""
+    if sys.platform == "win32":
+        import ctypes
+
+        if not ctypes.windll.kernel32.SetProcessShutdownParameters(0x100, 0):
+            log.warning("cannot ask Windows to end this process last")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="python -m terminus.server", description=__doc__)
     p.add_argument("--dev", action="store_true", help="enable /dev/state")
@@ -556,6 +566,7 @@ def main(argv=None):
     logging.basicConfig(
         stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
+    _outlive_the_app()
     # A POSIX kill (SIGTERM) must still reach the park in `finally`.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     os.makedirs(args.sites, exist_ok=True)

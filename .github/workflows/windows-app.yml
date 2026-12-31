@@ -83,3 +83,5 @@ jobs:
         run: npm run build
       - name: End the session under the app while a mock telescope parks
         run: uv run --no-sync python packaging/probe_session_end.py
+      - name: Close the app, then end the session during the park
+        run: uv run --no-sync python packaging/probe_session_end.py --after-close
