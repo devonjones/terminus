@@ -1475,8 +1475,9 @@ stays in the rectangle between start and target: if the Sun is in it, no single 
 its edges come nearest.
 
 **Near 12 h of RA nobody knows which way round the mount goes** (terminus-9ml). The path check
-takes the short way. So with the Sun up a single goto turns at most `MAX_RA_LEG_H` (6 h); further
-than that is driven in legs. In 500 simulated slews that cost extra gotos and no refusals; a review
+takes the short way. So with the Sun up a goto is planned to turn at most `MAX_RA_LEG_H` (6 h);
+further than that is driven in legs. A bad landing can add a little (6.85 h at most in 6,222
+simulated gotos), and a step across a pole can turn 12 h, harmless because both ends are beside it. In 500 simulated slews that cost extra gotos and no refusals; a review
 found one refusal, 30.3° from the Sun and 11 h from the target, where no route had room to start.
 Which way the mount does go has not been measured.
 
