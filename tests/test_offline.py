@@ -15,10 +15,10 @@ from astropy.time import Time
 from terminus import Sky, sweep
 from terminus.alpaca import icrs_to_jnow
 
-when = Time("2027-12-31T19:00:00")  # long after the bundled table was made
-sweep._now = lambda: when
+when = Time("2040-12-31T19:00:00")
+Time.now = sweep._now = lambda: when  # so any bundled table is too old for astropy
 sky = Sky(40.0, -105.0)
-print(*sky.sun(), *sky.altaz_to_radec(90.0, 40.0), *icrs_to_jnow(5.0, 20.0, when))
+print(*sky.sun(), *sky.altaz_to_radec(90.0, 40.0), *icrs_to_jnow(5.0, 20.0))
 """
 
 

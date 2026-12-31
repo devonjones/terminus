@@ -88,7 +88,7 @@ from .sweep import Pointer, Sky, SunGuard, ang_sep, classify, obstruction_type, 
 
 # Telescope computers are often offline. By default astropy refuses Earth-rotation
 # data over 30 days old, and then the Sun cannot be placed: no pointing, no park.
-# Old predictions put the Sun within 0.01 deg.
+# Old predictions put the Sun within 0.01 deg, so this also stops the downloads.
 iers.conf.auto_max_age = None
 
 __version__ = "0.4.0"
