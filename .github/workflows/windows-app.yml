@@ -55,3 +55,33 @@ jobs:
             app/release/*-setup.exe
             app/release/gpl-sources/
             app/release/smoke/
+
+  # A Windows shutdown must wait for the park. Mock telescope; see the script.
+  session-end:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install
+        run: |
+          uv sync --no-dev
+          npm ci --prefix app
+      # npm ci leaves Electron's program out: it downloads on first use.
+      - name: Install Electron
+        working-directory: app
+        run: npx --no install-electron
+      - name: Build
+        working-directory: app
+        run: npm run build
+      - name: End the session under the app while a mock telescope parks
+        run: uv run --no-sync python packaging/probe_session_end.py
+      - name: Close the app, then end the session during the park
+        run: uv run --no-sync python packaging/probe_session_end.py --after-close

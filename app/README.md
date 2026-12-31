@@ -31,8 +31,11 @@ and refuses a sidecar whose version differs from `package.json`, so bump
 named IPC functions, and main checks each argument before forwarding it.
 
 Quitting closes the sidecar's stdin, and the sidecar parks the scope and
-exits. If the main process crashes, the OS closes the pipe, so the sidecar
-still parks. A kill (the fallback after 5 min) skips the park on Windows.
+exits. The window stays until then, and makes a Windows shutdown or logoff
+wait too, unless the user picks "Shut down anyway" or Windows forces it. If the
+main process crashes, the OS closes the pipe, so on Linux the sidecar still
+parks. On Windows the crash ends the sidecar as well, with no park, and so does
+a kill (the fallback after 5 min).
 
 While a telescope is linked the sites folder holds `telescope-open-<host>`. A
 disconnect or closing park that succeeds removes it. If it is still there when

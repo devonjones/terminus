@@ -205,6 +205,7 @@ def test_only_a_park_that_succeeds_clears_the_open_telescope_note(linked, tmp_pa
         with pytest.raises(SeestarError):
             let_go()
         assert "may still be open" in caplog.text
+        s.linking.release()  # an engine exits only once; try the other outcome too
     else:
         let_go()
     assert note.exists()

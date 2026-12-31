@@ -12,8 +12,9 @@ DNS rebinding. That matters because this port will eventually move a telescope.
 
 The sidecar exits when its stdin closes, and parks the scope on the way out. The
 parent holds the other end of the pipe, so if the Electron main process dies the
-sidecar still parks. On Windows a kill is TerminateProcess and runs no handler,
-so stdin is the shutdown path that works on every OS.
+sidecar still parks, except on Windows, which ends the sidecar with it
+(terminus-21a). A kill there runs no handler either, so stdin is the shutdown
+path that works on every OS.
 
 Routes (payload shapes: schema.json beside this file):
   GET  /health            {"ok": true, "version": ...}, the UI/sidecar version handshake
@@ -117,6 +118,7 @@ class Sidecar(ThreadingHTTPServer):
         self.token = token or secrets.token_hex(32)
         self.scope = scope or scopes.NoScope()
         self.linking = threading.Lock()  # connect, disconnect and park take turns
+        self.closing = False
         self.recent = _RecentLog()
         log.addHandler(self.recent)
         self.state = {
@@ -413,6 +415,8 @@ class _Handler(BaseHTTPRequestHandler):
         if not ok or not (0 <= az < 360 and -5 <= alt <= 90):
             return self._send(400, {"error": "az must be 0-360 and alt -5 to 90 degrees"})
         with self.server.linking:
+            if self.server.closing:  # a slew that waited its turn must not delay the park
+                raise SeestarError("terminus is closing")
             self.server.scope.point(float(az), float(alt))
         self._send(200, self.server.scope.status())
 
@@ -536,6 +540,16 @@ def _stop_on_eof(server):
         server.shutdown()
 
 
+def _outlive_the_app():
+    """Windows ends processes in order of level, ordinary apps (0x280) first. Go
+    after them, so that this one can park while the app holds the shutdown."""
+    if sys.platform == "win32":
+        import ctypes
+
+        if not ctypes.windll.kernel32.SetProcessShutdownParameters(0x100, 0):
+            log.warning("cannot ask Windows to end this process last")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="python -m terminus.server", description=__doc__)
     p.add_argument("--dev", action="store_true", help="enable /dev/state")
@@ -556,6 +570,7 @@ def main(argv=None):
     logging.basicConfig(
         stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
+    _outlive_the_app()
     # A POSIX kill (SIGTERM) must still reach the park in `finally`.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     os.makedirs(args.sites, exist_ok=True)
@@ -585,18 +600,20 @@ def _read(path):
 def _shutdown(server):
     """Park first: the telescope outranks a half-done build. Each later step
     still runs if the one before it fails."""
+    server.closing = True
     try:
-        # After any park or disconnect already under way: never two at once.
-        with server.linking:
-            try:
-                server.scope.park()
-                if server.scope.link != "none":
-                    scopes.note_parked(server.sites_root, server.scope.host)
-            except Exception:  # the app only sees the engine go; the note makes it warn
-                log.exception("the closing park failed: the telescope may still be open")
-                raise
-            finally:
-                server.scope.close()
+        # After any park or disconnect already under way: never two at once. Never
+        # released: a request still waiting for the scope must not reopen the arm.
+        server.linking.acquire()
+        try:
+            server.scope.park()
+            if server.scope.link != "none":
+                scopes.note_parked(server.sites_root, server.scope.host)
+        except Exception:  # the app only sees the engine go; the note makes it warn
+            log.exception("the closing park failed: the telescope may still be open")
+            raise
+        finally:
+            server.scope.close()
     finally:
         try:
             server.jobs.stop()

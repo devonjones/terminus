@@ -96,7 +96,12 @@ const HOST = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
 // argument must have the shape the sidecar expects before it is forwarded.
 function registerIpc(sc: Sidecar, win: () => BrowserWindow | undefined) {
   const handle = (channel: string, fn: (...args: unknown[]) => unknown) =>
-    ipcMain.handle(channel, (e, ...args) => (fromOurPage(e), fn(...args)));
+    ipcMain.handle(channel, (e, ...args) => {
+      fromOurPage(e);
+      // The page stays up during the closing park; nothing it asks may follow that.
+      if (stopping) throw new Error("terminus is closing");
+      return fn(...args);
+    });
   const shortString = (v: unknown, what: string) => {
     if (typeof v !== "string" || v.length === 0 || v.length > 64)
       throw new Error(`${what} must be a short string`);
@@ -259,6 +264,10 @@ function createWindow() {
       webSecurity: true,
     },
   });
+  // Windows cannot be asked to wait by an app with no window, so both a close and a
+  // shutdown keep this one until the engine has parked the scope and gone.
+  win.on("close", (e) => holdForPark(e, win));
+  win.on("query-session-end", (e) => holdForPark(e, win));
   win.loadFile(indexHtml);
   return win;
 }
@@ -338,20 +347,24 @@ if (!app.requestSingleInstanceLock()) {
     });
 }
 
-app.on("window-all-closed", () => app.quit());
-app.on("before-quit", () => (quitting = true));
-// Hold the quit until the sidecar has exited and any warning is answered.
-app.on("will-quit", (e) => {
+// Keep the app until the sidecar has exited (parked, unless it had to be killed) and any
+// warning is answered.
+function holdForPark(e: Electron.Event, win?: BrowserWindow) {
   if (warning) return e.preventDefault();
   const proc = sidecar?.proc;
   if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
   e.preventDefault();
   if (stopping) return;
-  stopping = true;
+  stopping = quitting = true;
+  win?.setTitle("terminus: closing, and parking the telescope if one is linked");
   stopSidecar(proc, SCOPE_MOTION_MS)
     .finally(() => {
       sidecar = undefined;
       return warnIfLeftOpen();
     })
     .finally(() => app.quit());
-});
+}
+
+app.on("window-all-closed", () => app.quit());
+app.on("before-quit", () => (quitting = true));
+app.on("will-quit", (e) => holdForPark(e));
