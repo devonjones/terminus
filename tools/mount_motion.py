@@ -14,21 +14,33 @@ and pointings, which give the site away: keep it out of the repository.
 """
 
 import argparse
+import contextlib
 import json
 import signal
 import sys
+import termios
 import time
 from pathlib import Path
 
-from terminus.alpaca import Alpaca
+from terminus.alpaca import Alpaca, icrs_to_jnow
 from terminus.client import SeestarError
-from terminus.sweep import Pointer, PointingError, Sky, SunGuard, ang_sep, is_stowed, wrap_ra
+from terminus.sweep import (
+    SUN_SAFE_ALT,
+    Pointer,
+    PointingError,
+    Sky,
+    SunGuard,
+    ang_sep,
+    is_stowed,
+    wrap_ra,
+)
 
 SUN_DOWN = -10.0
 LOWEST = 19.0  # deg: no target nearer the ground, whatever stands around the scope
 CONE, STEP = 30.0, 5.0
 STOP_AFTER_S = 3.0
 STILL_S = 2.5  # this long without motion ends a slew
+START_S = 8.0  # but a mount gets this long to begin
 SLEW_LIMIT_S = 180.0
 
 # (what it shows, hour angle in h, Dec in deg). Hour angle 0 is due south, minus is east.
@@ -47,6 +59,12 @@ MOVES = [
     ("5 deg from the pole: how far off does it land?", -1.0, 85.0),
     ("set up for the pretend Sun", *START),
 ]
+
+
+def say(text):
+    """Print, unless the terminal is gone: that must not get in the way of a stop."""
+    with contextlib.suppress(OSError):
+        print(text, flush=True)
 
 
 class PretendSun(Sky):
@@ -101,17 +119,24 @@ class Recorder:
     def __init__(self, sc, sky, log, ask):
         self.sc, self.sky, self.log_file, self.ask = sc, sky, log, ask
         self.stop_after, self.n, self.parking = None, 0, False
+        self.log_lost = False
         self.min_alt_deg = getattr(sc, "min_alt_deg", 0.0)
         self.escape_floor_deg = getattr(sc, "escape_floor_deg", 5.0)
         self.equ_coord, self.moving, self.abort = sc.equ_coord, sc.moving, sc.abort
 
     def log(self, **entry):
+        """Never raises, because a stop may follow. `goto` refuses once the log is lost."""
         if self.log_file:
-            self.log_file.write(json.dumps({"t": round(time.time(), 3), **entry}) + "\n")
-            self.log_file.flush()
+            try:
+                self.log_file.write(json.dumps({"t": round(time.time(), 3), **entry}) + "\n")
+                self.log_file.flush()
+            except OSError as e:
+                self.log_file, self.log_lost = None, True
+                say(f"      THE LOG CANNOT BE WRITTEN: {e}")
 
     def allow(self, what):
         if self.ask:
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)  # an earlier Enter is not a yes to this
             input(f"    Enter = {what}, Ctrl-C = stop: ")
             sun = self.sky.sun()[1]  # after the wait: nobody knows how long that was
             if sun > SUN_DOWN and not self.parking:  # closing late is better than not closing
@@ -128,9 +153,12 @@ class Recorder:
             f"  {self.n:2}. to azimuth {az:.0f}, altitude {alt:.0f}"
             f"   (RA {dra:+.0f} deg, Dec {dec - here[1]:+.0f} deg)"
         )
-        if alt < LOWEST:
-            raise SunGuard(f"altitude {alt:.0f} is too low for this script")
         self.allow("move")
+        alt = self.sky.radec_to_altaz(ra, dec)[1]  # again: it sinks while we wait
+        if alt < LOWEST and not self.parking:
+            raise SunGuard(f"altitude {alt:.0f} is too low for this script")
+        if self.log_lost and not self.parking:
+            raise SeestarError("no move without a log")
         self.log(event="goto", n=self.n, ra=ra, dec=dec, start=here)
         if not self.ask:
             self.sc.goto(ra, dec)
@@ -144,30 +172,35 @@ class Recorder:
         self.sc.park()
 
     def watch(self, ra, dec):
-        """Send the goto and log the mount until it stands still."""
-        path, began, still, stop_sent = [], time.time(), time.time(), False
+        """Send the goto and log the mount until it stands still.
+
+        `axes` is the pointing as the mount gave it, of date. The link turns that into
+        J2000, where a move of Dec alone looks as if RA ran too."""
+        path, began, still, stop_sent, ran = [], time.time(), time.time(), False, False
         self.sc.goto(ra, dec)
         while True:
             now = time.time()
             rd, moving = self.sc.equ_coord(), self.sc.moving()
-            self.log(event="at", n=self.n, rd=rd, moving=moving, took=round(time.time() - now, 3))
+            took, axes = round(time.time() - now, 3), icrs_to_jnow(*rd) if rd else None
+            self.log(event="at", n=self.n, axes=axes, rd=rd, moving=moving, took=took)
             if rd:
-                path.append((now - began, *rd))
+                path.append((now - began, *axes))
+                here = rd
             last = path[-2:]
             if moving or (len(last) == 2 and ang_sep(*_deg(last[0]), *_deg(last[1])) > 0.05):
-                still = now
+                still, ran = now, True
             if self.stop_after and not stop_sent and now - began >= self.stop_after:
                 self.sc.abort()
                 self.log(event="abort", n=self.n)
                 stop_sent = True
-            if now - still > STILL_S:
+            if now - still > (STILL_S if ran else START_S):
                 break
             if now - began > SLEW_LIMIT_S:
                 raise SeestarError(f"still moving after {SLEW_LIMIT_S:.0f} s")
             time.sleep(0.2)
         if len(path) < 2:
             raise SeestarError("the mount does not say where it is")
-        off = ang_sep(*_deg(path[-1]), ra * 15.0, dec)
+        off = ang_sep(here[0] * 15.0, here[1], ra * 15.0, dec)
         text = summary(path)
         print(f"      {text}; it says it is {off:.2f} deg from the target")
         self.log(event="done", n=self.n, off=off, text=text)
@@ -273,17 +306,36 @@ def run(link, sky, sun=None):
 
 
 def stop(link):
+    """Nothing may interrupt this: a second Ctrl-C would leave the mount running."""
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    before = [signal.signal(s, signal.SIG_IGN) for s in signals]
     try:
+        say("\nStopping. If it still moves in 5 seconds, SWITCH THE SCOPE OFF.")
         link.abort()
         link.log(event="abort")
-        print("\nStop sent. Look at the scope: if it still moves, switch it off.")
-    except (SeestarError, OSError) as e:
-        print(f"\nCOULD NOT STOP IT ({e}): SWITCH THE SCOPE OFF.")
+        say("Stop sent. Look at the scope: if it still moves, switch it off.")
+    except Exception as e:  # whatever it was, the person must hear that it may still move
+        say(f"COULD NOT STOP IT ({e}): SWITCH THE SCOPE OFF.")
+    finally:
+        for s, handler in zip(signals, before, strict=True):
+            signal.signal(s, handler)
 
 
 def finish(link, sky):
-    """Park, and say whether the arm closed. True if it did."""
-    print("Parking")
+    """Park, and say whether the arm closed. True if it did. Ctrl-C stops the mount and
+    offers the park once more: people press it twice."""
+    for again in (True, False):
+        try:
+            return _park(link, sky)
+        except KeyboardInterrupt:
+            stop(link)
+            if again:
+                say("The arm is still open. Ctrl-C again leaves it open.")
+    return _still_open(link)
+
+
+def _park(link, sky):
+    say("Parking")
     link.parking, link.stop_after = True, None
     try:
         (Pointer if link.ask else Planner)(link, sky, CONE, STEP).park()
@@ -291,17 +343,25 @@ def finish(link, sky):
             time.sleep(1.0 if link.ask else 0.0)
             if not is_stowed(link.equ_coord()):
                 raise PointingError("the mount no longer reads as closed")
-    except (KeyboardInterrupt, EOFError):
+    except EOFError:  # the terminal is gone: nobody can answer
         stop(link)
-    except (SunGuard, PointingError, SeestarError, OSError) as e:
-        print(f"      {e}")
+    except Exception as e:  # any failure must end in the line about the arm
+        say(f"      {e}")
         link.log(event="park failed", text=str(e))
     else:
         link.log(event="parked")
         if link.ask:
-            print("THE ARM IS CLOSED, the mount says (Dec -90). Look at it to be sure.")
+            say("THE ARM IS CLOSED, the mount says (Dec -90). Look at it to be sure.")
         return True
-    print("THE ARM IS NOT CLOSED. Close it in the Seestar app before the Sun comes up.")
+    return _still_open(link)
+
+
+def _still_open(link):
+    say("THE ARM IS NOT CLOSED.")
+    if link.sky.sun()[1] < SUN_SAFE_ALT:
+        say("Close it in the Seestar app before the Sun comes up.")
+    else:
+        say("The Sun is up: cover the lens first, then close it in the Seestar app.")
     return False
 
 
@@ -314,8 +374,8 @@ def main(argv=None, connect=Alpaca):
     sc = connect(args.host)
     try:
         lon, lat = sc.location()
-        if not 30.0 <= lat <= 55.0:
-            sys.exit("the moves are chosen for latitudes 30 to 55 north")
+        if not 38.0 <= lat <= 55.0:
+            sys.exit("the moves are chosen for latitudes 38 to 55 north")
         sky = Sky(lat, lon)
         sun, here = sky.sun()[1], sc.equ_coord()
         print("THE PLAN")
@@ -324,7 +384,9 @@ def main(argv=None, connect=Alpaca):
         pretend = run(plan, night)
         finish(plan, night)
         print("END OF THE PLAN. Nothing has moved.")
-        print(f"\nThe Sun is at altitude {sun:.1f}. It must be under {SUN_DOWN:g}.")
+        clock = time.strftime("%H:%M")
+        print(f"\nThis computer says it is {clock}, and the scope says where it stands. By those,")
+        print(f"the Sun is at altitude {sun:.1f}. It must be under {SUN_DOWN:g}.")
         if args.dry_run:
             return 0
         if sun > SUN_DOWN:
@@ -347,10 +409,10 @@ def main(argv=None, connect=Alpaca):
                 run(link, sky, pretend)
             except (KeyboardInterrupt, EOFError):
                 stop(link)
-            except (SunGuard, PointingError, SeestarError, OSError) as e:
-                link.log(event="failed", text=str(e))
-                print(f"      {e}")
+            except Exception as e:  # any failure: stop first, then talk about it
                 stop(link)
+                say(f"      {e}")
+                link.log(event="failed", text=str(e))
             closed = finish(link, sky)
         print(f"Log: {path}")
         return 0 if closed else 1

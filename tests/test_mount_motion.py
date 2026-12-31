@@ -2,12 +2,15 @@
 
 import importlib.util
 import json
+import os
+import signal
 import types
 from pathlib import Path
 
 import pytest
 
 import terminus.sweep
+from terminus.alpaca import icrs_to_jnow, jnow_to_icrs
 from terminus.sweep import Sky, wrap_ra
 
 spec = importlib.util.spec_from_file_location(
@@ -22,9 +25,13 @@ class Mount:
 
     min_alt_deg, escape_floor_deg = 0.0, 5.0
 
-    def __init__(self, clock, long_way=False, stops=True):
+    # One frame for everything: the conversions are slow. The test about frames puts them back.
+    to_date = from_date = staticmethod(lambda ra, dec: (ra, dec))
+
+    def __init__(self, clock, long_way=False, stops=True, slow_start=0.0):
+        self.slow_start = slow_start
         self.clock, self.long_way, self.stops = clock, long_way, stops
-        self.rd, self.start, self.turn, self.t0 = (3.0, 20.0), (3.0, 20.0), (0.0, 0.0), 0.0
+        self.start, self.turn, self.t0 = (3.0, 20.0), (0.0, 0.0), 0.0
         self.gotos, self.aborts, self.parks = [], 0, 0
 
     def location(self):
@@ -34,28 +41,32 @@ class Mount:
         return True
 
     def _left(self):
-        ran = (self.clock.now - self.t0) * 4.0
+        ran = max(0.0, self.clock.now - self.t0 - self.slow_start) * 4.0
         return [max(0.0, abs(d) - ran) * (1 if d > 0 else -1) for d in self.turn]
 
     def equ_coord(self):
+        return self.from_date(*self.axes())  # as the Alpaca link does
+
+    def axes(self):
         a, d = (whole - left for whole, left in zip(self.turn, self._left(), strict=True))
-        return (self.start[0] + a / 15.0) % 24.0, self.start[1] + d
+        return (self.start[0] + a / 15.0) % 24.0, max(-90.0, self.start[1] + d)
 
     def moving(self):
-        return any(self._left())
+        return any(self._left()) and self.clock.now - self.t0 > self.slow_start
 
     def goto(self, ra, dec):
-        here = self.equ_coord()
+        self.gotos.append((ra, dec))
+        ra, dec = self.to_date(ra, dec)
+        here = self.axes()
         dra = wrap_ra(ra - here[0]) * 15.0
         if self.long_way and abs(dra) > 150.0:
             dra -= 360.0 if dra > 0 else -360.0
         self.start, self.turn, self.t0 = here, (dra, dec - here[1]), self.clock.now
-        self.gotos.append((ra, dec))
 
     def abort(self):
         self.aborts += 1
         if self.stops:
-            self.start, self.turn = self.equ_coord(), (0.0, 0.0)
+            self.start, self.turn = self.axes(), (0.0, 0.0)
 
     def park(self):
         self.parks += 1
@@ -76,8 +87,11 @@ def night(monkeypatch, tmp_path):
         strftime=lambda f: "now",
     )
     monkeypatch.setattr(mm, "time", fake)
+    monkeypatch.setattr(mm, "icrs_to_jnow", Mount.to_date)
     monkeypatch.setattr(terminus.sweep, "time", fake)
     monkeypatch.setattr(mm.signal, "signal", lambda *a: None)
+    flushed = []
+    monkeypatch.setattr(mm.termios, "tcflush", lambda *a: flushed.append(a))
     monkeypatch.setattr(mm.sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
     s = types.SimpleNamespace(clock=clock, sun=-40.0, asked=[], answer=lambda n: "")
     monkeypatch.setattr(Sky, "sun", lambda self, when=None: (0.0, s.sun))
@@ -85,6 +99,7 @@ def night(monkeypatch, tmp_path):
 
     def ask(text):
         s.asked.append(text)
+        assert len(flushed) == len(s.asked), "an Enter typed earlier must not count"
         return s.answer(len(s.asked))
 
     monkeypatch.setattr("builtins.input", ask)
@@ -176,3 +191,73 @@ def test_a_park_that_does_not_happen_is_told(night, capsys, monkeypatch):
     monkeypatch.setattr(mount, "park", lambda: None)
     assert night.go(mount) == 1
     assert "THE ARM IS NOT CLOSED" in capsys.readouterr().out
+
+
+def test_a_second_ctrl_c_does_not_interrupt_the_stop(capsys):
+    def abort():
+        os.kill(os.getpid(), signal.SIGINT)
+        done.append("abort")
+
+    done = []
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)  # ignored in background jobs
+    try:
+        mm.stop(types.SimpleNamespace(abort=abort, log=lambda **k: done.append("log")))
+        assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert done == ["abort", "log"]
+    assert "Stop sent" in capsys.readouterr().out
+
+
+def test_a_full_disk_stops_the_mount_and_still_offers_the_park(night, capsys, monkeypatch):
+    mount = Mount(night.clock)
+    write = mm.json.dumps
+
+    def full(entry):
+        if len(mount.gotos) >= 4:
+            raise OSError("No space left on device")
+        return write(entry)
+
+    monkeypatch.setattr(mm.json, "dumps", full)
+    assert night.go(mount) == 0
+    out = capsys.readouterr().out
+    assert "THE LOG CANNOT BE WRITTEN" in out and "no move without a log" in out
+    assert mount.parks == 1 and "THE ARM IS CLOSED" in out
+    assert len(mount.gotos) <= 5, "the park's own move, and no other"
+
+
+def test_a_move_of_dec_alone_does_not_look_like_ra_running(night, monkeypatch):
+    """In J2000 RA would seem to turn 1.4 deg from Dec 70 to 85."""
+    mount = Mount(night.clock)
+    mount.start = (6.0, 70.0)
+    mount.to_date, mount.from_date = icrs_to_jnow, jnow_to_icrs
+    monkeypatch.setattr(mm, "icrs_to_jnow", icrs_to_jnow)
+    log = []
+    link = mm.Recorder(mount, Sky(40.0, -105.0), None, ask=True)
+    link.log = lambda **entry: log.append(entry)
+    link.watch(*jnow_to_icrs(6.0, 85.0))
+    assert "RA +0.0 deg did not run" in log[-1]["text"].replace("-0.0", "+0.0")
+    assert "Dec +15.0 deg from" in log[-1]["text"]
+    assert log[0]["axes"] == pytest.approx((6.0, 70.0), abs=1e-3)
+
+
+def test_a_mount_slow_to_start_is_waited_for(night):
+    assert night.go(Mount(night.clock, slow_start=2.7)) == 0
+    first = next(e for e in night.log() if e["event"] == "done")
+    assert first["off"] < 0.1 and "did not run, Dec +0.0 deg did not run" not in first["text"]
+
+
+@pytest.mark.parametrize("times, parks", [(1, 1), (2, 0)])
+def test_ctrl_c_at_the_park_offers_it_once_more(night, capsys, times, parks):
+    def answer(n):
+        closing = night.asked[-1].count("close the arm")
+        night.pressed = getattr(night, "pressed", 0) + closing
+        if closing and night.pressed <= times:
+            raise KeyboardInterrupt
+        return ""
+
+    night.answer = answer
+    mount = Mount(night.clock)
+    assert night.go(mount) == (0 if parks else 1)
+    assert mount.parks == parks
+    assert ("THE ARM IS CLOSED" if parks else "THE ARM IS NOT CLOSED") in capsys.readouterr().out
