@@ -3,14 +3,19 @@
     python packaging/smoke_build.py <terminus-engine> [<hugin bin folder>]
 
 Fails unless the engine, its own frozen child environment and Hugin together turn
-overlapping views of one made-up scene into a panorama and a horizon.
+overlapping views of one made-up scene into a panorama and a horizon. On Windows
+the engine starts with no console, as the app starts it, and nothing it runs may
+open a console window.
 """
 
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.request
 
 import numpy as np
 import yaml
@@ -47,30 +52,88 @@ def view(img, az, alt):
     return img[rows, (lon * 10).astype(int) % img.shape[1]]
 
 
+def consoles():
+    """The titles of the visible console windows, by handle. None but on Windows."""
+    found = {}
+    if os.name != "nt":
+        return found
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+
+    def each(hwnd, _):
+        hwnd, text = wintypes.HWND(hwnd), ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, text, 256)
+        ours = text.value in ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS")
+        if ours and user32.IsWindowVisible(hwnd):
+            user32.GetWindowTextW(hwnd, text, 256)
+            found[hwnd.value] = text.value
+        return True
+
+    user32.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(each), 0)
+    return found
+
+
+def build(engine, photos):
+    """Have a running engine build a site of the photos. Returns its console windows."""
+    hi = json.loads(engine.stdout.readline())
+
+    def call(path, body=None):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{hi['port']}{path}",
+            body and json.dumps(body).encode(),
+            {"Authorization": f"Bearer {hi['token']}", "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)
+
+    before, opened = consoles(), {}
+    job = call("/sites", {"photos": photos})["job"]
+    end = time.time() + 600
+    while job["status"] == "running":
+        assert time.time() < end, "the build took more than 10 minutes"
+        opened |= {k: v for k, v in consoles().items() if k not in before}
+        time.sleep(0.02)
+        job = call("/state")["job"]
+    assert job["status"] == "done", f"{job['error']}\n" + "\n".join(job["log"])
+    return list(opened.values())
+
+
 def main(engine, hugin=None):
     with tempfile.TemporaryDirectory() as tmp:
-        site = os.path.join(tmp, "a site あ")  # as in some Windows user folders
-        os.makedirs(os.path.join(site, "photos"))
+        root = os.path.join(tmp, "a user あ")  # as in some Windows user folders
+        os.mkdir(root)
+        photos = []
         exif = Image.Exif()
         ifd = exif.get_ifd(0x8769)
         ifd[0xA405] = round(18 / np.tan(np.radians(HFOV / 2)))  # focal length, 35 mm film
         ifd[0x920A] = float(ifd[0xA405])
         img = scene()
         for i, az in enumerate((100, 130, 160, 190)):
-            path = os.path.join(site, "photos", f"é{i}.jpg")
-            Image.fromarray(view(img, az, 0)).save(path, quality=95, exif=exif)
-        cmd = [os.path.abspath(engine), "--pipeline", site]
+            photos.append(os.path.join(root, f"é{i}.jpg"))
+            Image.fromarray(view(img, az, 0)).save(photos[-1], quality=95, exif=exif)
+        cmd = [os.path.abspath(engine), "--sites", os.path.join(root, "sites")]
         if hugin:
-            # Beside the site: the app installs under the same user folder.
-            tools = shutil.copytree(os.path.dirname(os.path.abspath(hugin)), site + " hugin")
+            # Beside the sites: the app installs under the same user folder.
+            tools = shutil.copytree(
+                os.path.dirname(os.path.abspath(hugin)), os.path.join(root, "a hugin")
+            )
             cmd += ["--hugin", os.path.join(tools, "bin")]
         # The engine exits when its stdin closes, so hold the pipe open.
-        with subprocess.Popen(cmd, stdin=subprocess.PIPE) as p:
+        detached = getattr(subprocess, "DETACHED_PROCESS", 0)
+        pipe = subprocess.PIPE
+        with subprocess.Popen(cmd, stdin=pipe, stdout=pipe, creationflags=detached) as p:
             try:
-                code = p.wait(timeout=600)
+                opened = build(p, photos)
+                p.stdin.close()
+                code = p.wait(timeout=60)
             finally:
                 p.kill()  # a hung engine: leaving the block would wait for it again
         assert code == 0, f"the engine exited with {code}"
+        assert not opened, f"console windows opened: {opened}"
+        (slug,) = os.listdir(os.path.join(root, "sites"))
+        site = os.path.join(root, "sites", slug)
         with open(os.path.join(site, "photo_mask.yaml"), encoding="utf-8") as fh:
             backend = yaml.safe_load(fh)["meta"]["backend"]
         assert backend.startswith("heuristic"), f"read by {backend}: no SegFormer may ship"
