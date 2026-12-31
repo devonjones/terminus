@@ -978,6 +978,16 @@ def test_a_blocked_slew_from_beside_the_cone_turns_away_first(monkeypatch, mount
     assert _closest_to_sun(ptr.sky, flown) >= 30.0
 
 
+def test_turning_away_goes_as_far_as_a_target_beside_the_pole_needs(monkeypatch):
+    """At latitude 25 the park position is beside the pole: 12.4 deg of room, not 5."""
+    _morning(monkeypatch, "2026-02-06T23:09:00Z")
+    sky = Sky(25.0, -105.0)
+    ptr = Pointer(_Mount(tuple(map(float, sky.altaz_to_radec(274.0, 7.0)))), sky, 30.0, 5.0)
+    assert 30.0 < ang_sep(274.0, 7.0, *sky.sun()) < 35.0
+    ptr.point_to(0.0, 25.0)
+    assert ang_sep(*sky.radec_to_altaz(*ptr.sc.rd), 0.0, 25.0) < 3.0  # avoid_pole's offset
+
+
 def test_every_step_away_ends_further_from_the_sun_and_above_the_floor(monkeypatch):
     ptr, start = _near_the_sun(monkeypatch, _SloppyMount)
     ptr.MIN_ALT_DEG, ptr.ESCAPE_TURN_FLOOR_DEG = -5.0, 14.0

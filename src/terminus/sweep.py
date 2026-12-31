@@ -901,14 +901,15 @@ class Pointer:
     def _turn_away(self, az, alt):
         """Step away from the Sun when the way to (az, alt) is blocked because the
         tube is just outside the cone. True once it has ESCAPE_MARGIN_DEG more than
-        the cone, so that a route can be planned again.
+        the cone, or the landing error of the target if that is more (12 deg beside a
+        pole, where parking at latitude 25 goes), so that a route can be planned again.
 
         Every landing of a step must end further from the Sun than the tube is now
         and keep outside the cone on the way; else it stops where it is.
         """
-        clear = self.cone + self.ESCAPE_MARGIN_DEG
-        target = self.sky.altaz_to_radec(az, alt)
-        if ang_sep(az, alt, *self.sky.sun()) < self.cone + self.landing_error([target]):
+        room = self.landing_error([self.sky.altaz_to_radec(az, alt)])
+        clear = self.cone + max(self.ESCAPE_MARGIN_DEG, room)
+        if ang_sep(az, alt, *self.sky.sun()) < self.cone + room:
             return False  # the target itself is the trouble
         for taken in range(self.TURN_AWAY_STEPS + 1):
             cur = self._read_pointing()
