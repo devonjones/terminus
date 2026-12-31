@@ -12,10 +12,12 @@ import sys
 import tempfile
 
 import numpy as np
+import yaml
 from PIL import Image
 
 HFOV = 65.0
 W, H = 1200, 900
+SKYLINE = 10  # degrees up, where the made-up ground meets the sky
 
 
 def scene():
@@ -24,9 +26,10 @@ def scene():
     h, w = 1800, 3600
     img = np.empty((h, w, 3), np.uint8)
     img[:] = (110, 160, 230)
-    img[800:] = (90, 80, 50)
+    top = (90 - SKYLINE) * 10
+    img[top:] = (90, 80, 50)
     for _ in range(9000):
-        x, y, r = rng.integers(0, w), rng.integers(815, h - 15), rng.integers(3, 14)
+        x, y, r = rng.integers(0, w), rng.integers(top + 15, h - 15), rng.integers(3, 14)
         img[y - r : y + r, max(0, x - r) : x + r] = rng.integers(20, 200, 3)
     return img
 
@@ -60,12 +63,19 @@ def main(engine, hugin=None):
             cmd += ["--hugin", os.path.abspath(hugin)]
         # The engine exits when its stdin closes, so hold the pipe open.
         with subprocess.Popen(cmd, stdin=subprocess.PIPE) as p:
-            code = p.wait(timeout=600)
+            try:
+                code = p.wait(timeout=600)
+            finally:
+                p.kill()  # a hung engine: leaving the block would wait for it again
         assert code == 0, f"the engine exited with {code}"
-        for name in ("equirect.png", "photo_mask.yaml", "horizon.yaml"):
-            assert os.path.getsize(os.path.join(site, name)) > 0, name
+        with open(os.path.join(site, "photo_mask.yaml")) as fh:
+            backend = yaml.safe_load(fh)["meta"]["backend"]
+        assert backend.startswith("heuristic"), f"read by {backend}: no SegFormer may ship"
         with open(os.path.join(site, "horizon.yaml")) as fh:
-            assert "heuristic" in fh.read(), "the installer must not carry the SegFormer backend"
+            alts = [c["alt"] for c in yaml.safe_load(fh)["horizon"].values()]
+        # Four views 30 degrees apart cover about 155, and the ground starts at SKYLINE.
+        assert len(alts) > 130, f"only {len(alts)} columns"
+        assert abs(np.median(alts) - SKYLINE) < 2, f"skyline read at {np.median(alts)} degrees"
     print("smoke build: ok")
 
 

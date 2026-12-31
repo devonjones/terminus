@@ -83,7 +83,9 @@ def main(out, sources):
         msi = fetch(*MSI, tmp)
         extracted = os.path.join(tmp, "msi")
         # An administrative extract: installs nothing and touches no PATH.
-        subprocess.run(["msiexec", "/a", msi, "/qn", f"TARGETDIR={extracted}"], check=True)
+        # One string: msiexec wants the quotes inside TARGETDIR="...", not around it.
+        cmd = f'msiexec /a "{msi}" /qn TARGETDIR="{extracted}"'
+        subprocess.run(cmd, check=True, timeout=300)
         lay_out(extracted, out)
     with tarfile.open(os.path.join(sources, os.path.basename(HUGIN_SOURCE[0]))) as tar:
         with tar.extractfile(GPL_TEXT) as src, open(os.path.join(out, "GPLv2.txt"), "wb") as dst:

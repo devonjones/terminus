@@ -329,20 +329,25 @@ describe("sidecar arguments", () => {
     expect(args).not.toContain("--hugin");
   });
 
-  it("a packaged build runs its frozen engine with its bundled Hugin", async () => {
+  it.each([
+    ["win32", "terminus-engine.exe"],
+    ["linux", "terminus-engine"],
+  ])("a packaged build on %s runs its own %s and Hugin", async (platform, exe) => {
+    const real = process.platform;
+    Object.defineProperty(process, "platform", { value: platform });
     h.app.isPackaged = true;
     const resources = (process as unknown as { resourcesPath?: string }).resourcesPath;
     (process as unknown as { resourcesPath: string }).resourcesPath = "/opt/terminus/resources";
     try {
       await boot();
       const { command, args } = h.startSidecar.mock.calls[0][0];
-      expect(path.dirname(command)).toBe(path.join("/opt/terminus/resources", "engine"));
-      expect(path.basename(command, ".exe")).toBe("terminus-engine");
+      expect(command).toBe(path.join("/opt/terminus/resources", "engine", exe));
       expect(args[0]).toBe("--sites"); // no `-m terminus.server`: the engine is the program
       expect(args[args.indexOf("--hugin") + 1]).toBe(
         path.join("/opt/terminus/resources", "hugin", "bin"),
       );
     } finally {
+      Object.defineProperty(process, "platform", { value: real });
       h.app.isPackaged = false;
       (process as unknown as { resourcesPath?: string }).resourcesPath = resources;
     }

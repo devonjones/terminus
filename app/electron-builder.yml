@@ -13,8 +13,16 @@ extraResources:
   - { from: vendor/hugin, to: hugin }
   - { from: ../LICENSE, to: LICENSE.txt }
   - { from: ../packaging/THIRD-PARTY.txt, to: THIRD-PARTY.txt }
+  - { from: ../packaging/licenses, to: licenses }
 win:
   target: [{ target: nsis, arch: [x64] }]
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
 nsis:
+  include: installer.nsh
   artifactName: terminus-${version}-windows-x64-setup.${ext}
 publish: null

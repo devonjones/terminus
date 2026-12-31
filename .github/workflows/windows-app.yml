@@ -7,11 +7,11 @@ on:
     paths:
       - .github/workflows/windows-app.yml
       - packaging/**
-      - app/main/**
-      - app/electron-builder.yml
-      - app/package-lock.json
+      - app/**
+      - src/**
       - pyproject.toml
       - uv.lock
+      - "!**/*.md"
 
 permissions:
   contents: read

@@ -2,7 +2,8 @@
 # then open the window, close it, and check that the engine shut down cleanly.
 $ErrorActionPreference = "Stop"
 $setup = (Get-ChildItem app/release/*-setup.exe).FullName
-Start-Process $setup -ArgumentList "/S" -Wait
+$i = Start-Process $setup -ArgumentList "/S" -Wait -PassThru
+if ($i.ExitCode) { throw "the installer exited with $($i.ExitCode)" }
 $app = "$env:LOCALAPPDATA\Programs\terminus"
 
 if (Get-ChildItem $app -Recurse | Where-Object Name -Match "^torch|transformers|segformer") {
@@ -33,6 +34,15 @@ try {
   $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
   [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
   $bmp.Save("$out\window.png")
+
+  # Reinstalling over a running app must refuse, not kill the engine before it parks.
+  $engine = (Get-Process terminus-engine).Id
+  $i = Start-Process $setup -ArgumentList "/S" -Wait -PassThru
+  if (-not $i.ExitCode) { throw "the installer ran over a running app" }
+  if (-not (Get-Process -Id $engine -ErrorAction SilentlyContinue) -or $p.HasExited) {
+    throw "the installer killed the running app"
+  }
+
   [void]$p.CloseMainWindow()
   if (-not $p.WaitForExit(30000)) { throw "the app did not quit" }
 } finally {

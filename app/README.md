@@ -21,8 +21,9 @@ telescope has not oriented yet.
 
 ## How the pieces talk
 
-The main process spawns `python -m terminus.server`, using the repo's
-`.venv` (override with `TERMINUS_PYTHON`). The sidecar binds 127.0.0.1 on a
+The main process spawns the engine: in dev `python -m terminus.server` from the
+repo's `.venv` (override with `TERMINUS_PYTHON`), in a packaged build the frozen
+`terminus-engine`. The sidecar binds 127.0.0.1 on a
 free port and prints `{"port", "token"}` on stdout. Main then checks `/health`
 and refuses a sidecar whose version differs from `package.json`, so bump
 `app/package.json` together with `pyproject.toml` and `src/terminus/__init__.py`
@@ -147,6 +148,8 @@ package`): with pytest installed, astropy's plotting module stops the build.
 - **No SegFormer.** NVIDIA licenses the weights for research and evaluation only,
   so the installer neither ships nor downloads them, and `engine.spec` excludes
   torch. The app reads sky by colour, and the Horizon tab says so.
+- **Upgrading or uninstalling never kills a running app** (`installer.nsh`): the
+  engine has to park the telescope first, so the installer asks you to close it.
 - **Unsigned.** SmartScreen warns on first run: "More info", then "Run anyway".
 
 ## Dev mode
