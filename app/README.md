@@ -8,16 +8,16 @@ telescope has not oriented yet.
 
 ## Layout
 
-| Path                      | What                                                                       |
-| ------------------------- | -------------------------------------------------------------------------- |
-| `main/`                   | Electron main process. `sidecar.ts` starts, checks and stops the engine    |
-| `preload/`                | The contextBridge: named calls only (`TerminusApi` in `src/api/types.ts`)  |
-| `src/`                    | Front end (plain TypeScript, no framework)                                 |
-| `src/api/generated.ts`    | Payload types, generated from `../src/terminus/server/schema.json`         |
-| `scripts/dev-snap.mjs`    | Attach over CDP: click, screenshot, save `/dev/state`                      |
-| `scripts/win-dev.sh`      | Run on Windows from a WSL checkout                                         |
-| `e2e/`                    | Playwright-Electron smoke tests against the real sidecar                   |
-| `../src/terminus/server/` | The sidecar: `python -m terminus.server --sites DIR [--hugin DIR] [--dev]` |
+| Path                      | What                                                                                    |
+| ------------------------- | --------------------------------------------------------------------------------------- |
+| `main/`                   | Electron main process. `sidecar.ts` starts, checks and stops the engine                 |
+| `preload/`                | The contextBridge: named calls only (`TerminusApi` in `src/api/types.ts`)               |
+| `src/`                    | Front end (plain TypeScript, no framework)                                              |
+| `src/api/generated.ts`    | Payload types, generated from `../src/terminus/server/schema.json`                      |
+| `scripts/dev-snap.mjs`    | Attach over CDP: click, screenshot, save `/dev/state`                                   |
+| `scripts/win-dev.sh`      | Run on Windows from a WSL checkout                                                      |
+| `e2e/`                    | Playwright-Electron smoke tests against the real sidecar                                |
+| `../src/terminus/server/` | The sidecar: `python -m terminus.server --sites DIR [--log FILE] [--hugin DIR] [--dev]` |
 
 ## How the pieces talk
 
@@ -43,7 +43,7 @@ disconnect or closing park that succeeds removes it. If it is still there when
 the engine has gone, or at the next start, the app warns that the telescope may
 still be open; answering "It is closed" removes it too.
 
-The sidecar's stderr, including every line of a site build, goes to
+The sidecar logs, including every line of a site build, to
 `<logs>/sidecar.log`: `%APPDATA%\terminus\logs` on Windows,
 `~/.config/terminus/logs` on Linux.
 
