@@ -1477,7 +1477,7 @@ its edges come nearest.
 **A tube just outside the cone does not get free by waiting** (terminus-48h). The mount tracks, so its
 distance from the Sun hardly changes: 31.40° became 31.46° in two hours. With the landing margin some
 parks from there had no route and the arm stayed open. `Pointer._turn_away` first steps away to 5°
-beyond the cone, each step ending further from the Sun for every possible landing, then plans again.
+beyond the cone, or to the landing error of the target if that is more (12° beside a pole), each step ending further from the Sun for every possible landing, then plans again.
 The steps are along the mount's own axes: a level step in azimuth moves both, and its RA/Dec rectangle
 can dip towards the Sun.
 

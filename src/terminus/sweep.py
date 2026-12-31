@@ -6,11 +6,10 @@ converted through astropy for the moment of pointing, so the mask is in TRUE
 az/alt to the accuracy of the polar alignment.
 
 Safety: the mount slews along its RA and Dec axes, so a goto traces a path
-through RA/Dec space rather than through az/alt. Every candidate path (the
-diagonal and both L-routes, since the axes may drive together or in sequence) is
-sampled, converted to az/alt, and checked against the Sun's live position before
-any motion; anything inside `sun_cone_deg` is refused, and a route over the top
-is tried first. Endpoint-only checks are not sufficient — they let the tube swing
+through RA/Dec space rather than through az/alt. The axes may drive together or
+in sequence, so a goto is checked for all of the RA/Dec rectangle between its ends
+(`path_min_sep`) against the Sun's live position before any motion. A path inside
+`sun_cone_deg` is refused, after routes round, under and over the Sun are tried. Endpoint-only checks are not sufficient — they let the tube swing
 across the Sun between two safe positions.
 """
 
@@ -225,11 +224,10 @@ class Pointer:
     The mount moves along its RA and Dec axes, so a slew traces a path through
     RA/Dec space — not through az/alt. Checking only the endpoints (or stepping
     in az/alt) can therefore miss a tube that swings across the Sun in between.
-    Here every candidate path is sampled in RA/Dec, converted to az/alt, and
-    checked against the Sun's live position. Because the mount may drive the two
-    axes together or one-then-the-other, all three plausible shapes are checked:
-    the diagonal and both L-routes. If the direct path is unsafe, a route "over
-    the top" (via high altitude) is tried before giving up.
+    Because the mount may drive the two axes together or one-then-the-other, a
+    direct slew must keep the whole RA/Dec rectangle between its ends clear of the
+    Sun. If it does not, a route driven one axis at a time and one "over the top"
+    (via high altitude) are tried, and then the same again after `_turn_away`.
     """
 
     def __init__(self, sc, sky, cone, slew_step, dry=False):
@@ -879,11 +877,21 @@ class Pointer:
             self._turn_away(az, alt) and self._slew(self._read_pointing(), az, alt)
         ):
             target = self.sky.altaz_to_radec(az, alt)
-            direct = self.path_min_sep(self._read_pointing(), target, margin=0.0)
+            now = self._read_pointing()
+            direct = self.path_min_sep(now, target, margin=0.0)
+            turned = ""
+            if ang_sep(cur[0] * 15.0, cur[1], now[0] * 15.0, now[1]) > ARRIVE_DEG:
+                at = self.sky.radec_to_altaz(*now)
+                turned = (
+                    f" The tube was turned away from the Sun and stopped at ({at[0]:.0f},"
+                    f"{at[1]:.0f}), {ang_sep(*at, *self.sky.sun()):.1f} deg from it."
+                )
             raise SunGuard(
                 f"no Sun-safe path to ({az:.0f},{alt:.0f}) "
                 f"(a direct slew could pass {direct:.1f} deg from the Sun and needs "
-                f"{self.cone + self.landing_error([target]):.1f}). " + self._what_was_tried()
+                f"{self.cone + self.landing_error([target]):.1f}). "
+                + self._what_was_tried()
+                + turned
             )
         rd = self.sc.equ_coord()
         return self.sky.radec_to_altaz(*rd) if rd else (az, alt)
@@ -931,6 +939,8 @@ class Pointer:
         the Sun, or None if no way there keeps outside the cone and surely ends further
         than `sep`."""
         step = max(1.0, float(self.slew_step))
+        # Landings are ARRIVE_DEG off; a tube already lower than that may stay as low.
+        floor = min(self.MIN_ALT_DEG - ARRIVE_DEG, self.sky.radec_to_altaz(*cur)[1]) - 0.01
         found = []
         for dra, ddec in itertools.product((0.0, step, -step), repeat=2):
             dec = cur[1] + ddec
@@ -938,17 +948,15 @@ class Pointer:
                 continue
             rd = (cur[0] + dra / math.cos(math.radians(dec)) / 15.0) % 24.0, dec
             alt = self.sky.radec_to_altaz(*rd)[1]
-            if not self.MIN_ALT_DEG <= alt <= 85.0:
-                continue
-            way, end = self._worst_landing(cur, rd)
-            if way >= self.cone and end > sep:
+            way, end, low = self._worst_landing(cur, rd)
+            if way >= self.cone and end > sep and low >= floor:
                 # Below the escape floor the driver may refuse the goto: only if nothing else.
                 found.append((alt >= (self.ESCAPE_TURN_FLOOR_DEG or self.MIN_ALT_DEG), end, rd))
         return max(found)[2] if found else None
 
     def _worst_landing(self, rd0, rd1):
         """For a short goto, over landings ARRIVE_DEG off all round rd1: the nearest it
-        can pass the Sun on the way, and the nearest it can end."""
+        can pass the Sun on the way, the nearest it can end, and the lowest it can go."""
         sun = self.sky.sun()
         off = np.radians(np.arange(0, 360, 30))
         ra = (rd1[0] + ARRIVE_DEG * np.sin(off) / math.cos(math.radians(rd1[1])) / 15.0) % 24.0
@@ -958,9 +966,10 @@ class Pointer:
         edges = [
             p for r, d in zip(ra, dec, strict=True) for p in ((r, rd0[1]), (r, d), (rd0[0], d), rd0)
         ]
-        way = min(ang_sep(*p, *sun) for p in self._route_altaz(rd0, edges, 5))
+        path = list(self._route_altaz(rd0, edges, 5))
+        way, low = min(ang_sep(*p, *sun) for p in path), min(alt for _az, alt in path)
         az, alt = self.sky.radec_to_altaz(ra, dec)
-        return way, min(ang_sep(*p, *sun) for p in zip(az, alt, strict=True))
+        return way, min(ang_sep(*p, *sun) for p in zip(az, alt, strict=True)), low
 
     def _slew(self, cur, az, alt):
         """Drive to (az, alt) by the first Sun-safe way there is. False, with nothing
@@ -1042,7 +1051,8 @@ class Pointer:
                     sep = self.path_min_sep(landed, target, margin=0.0)
                     raise SunGuard(
                         f"waypoint reached but the Sun has moved: second leg to "
-                        f"({az:.0f},{alt:.0f}) could now pass {sep:.1f} deg from it"
+                        f"({az:.0f},{alt:.0f}) could now pass {sep:.1f} deg from it "
+                        f"and needs {self.cone + self.landing_error([target]):.1f}"
                     )
                 self._goto_wait(*target, SETTLE)
             else:
@@ -1053,10 +1063,10 @@ class Pointer:
         saz, salt = self.sky.sun()
         tried = f"The Sun is at ({saz:.0f},{salt:.0f}); going round and over it were tried, and "
         if self.corridor_alt() is not None:
-            return tried + "so was going under it"
+            return tried + "so was going under it."
         return tried + (
             f"going under it needs altitude {-self.safe_depth():.1f}, below this mount's "
-            f"floor of {self.MIN_ALT_DEG:.1f}"
+            f"floor of {self.MIN_ALT_DEG:.1f}."
         )
 
     PARK_VIA_ALT = 25.0
@@ -1070,17 +1080,17 @@ class Pointer:
         The stow is the firmware's own move, so its path is checked here as a
         Dec-only leg from the waypoint to the stow, the shape `path_min_sep`
         already models, and refused if it passes the Sun."""
-        if is_stowed(self.sc.equ_coord()):
-            return
         try:
-            self._park()
-        except (SunGuard, PointingError, SeestarError) as e:
+            if not is_stowed(self.sc.equ_coord()):
+                self._park()
+        except (SunGuard, PointingError, SeestarError, OSError) as e:
             if self.sky.sun()[1] < SUN_SAFE_ALT:
                 raise
-            raise type(e)(f"{e} {self.LEFT_OPEN}") from e
+            why = str(e).removesuffix("Cover the aperture and move it by hand.").rstrip(". ")
+            raise type(e)(f"{why}. {self.LEFT_OPEN}") from e
 
     LEFT_OPEN = (
-        "The telescope is still open. Cover it, or turn it away from the Sun by hand. Do not "
+        "The telescope may still be open. If so, cover it, or turn it away from the Sun by hand. Do not "
         "park it from another app while it is uncovered in daylight: that may swing it past "
         "the Sun. Once it is covered, or after sunset, park it."
     )

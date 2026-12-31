@@ -998,21 +998,38 @@ def test_every_step_away_ends_further_from_the_sun_and_above_the_floor(monkeypat
     assert min(ptr.sky.radec_to_altaz(*rd)[1] for rd in flown[1:]) > 14.0 - 0.6
 
 
-@pytest.mark.parametrize("sun", [(138.0, 40.0), (100.0, 62.0), (100.0, 40.0), (138.0, 62.0)])
+@pytest.mark.parametrize("sun", [(138.0, 45.0), (100.0, 14.0), (92.0, 62.0), (126.0, 14.0)])
 def test_a_step_away_is_judged_by_its_worst_landing(monkeypatch, sun):
     """Against landings and paths worked out apart from the planner, the Sun near each corner."""
     ptr = _pointer_at(monkeypatch, (sun[0] / 15, sun[1]), None)
-    here, there = (105.0, 45.0), (112.0, 52.0)
+    here, there = (105.0, 45.0), (112.0, 38.0)
     t, to_sun = np.linspace(0, 1, 101), _unit(*sun)
     late, early = np.maximum(0, 2 * t - 1), np.minimum(1, 2 * t)
-    way = end = 180.0
+    way = end = low = 180.0
     for ra, dec in _landings(*there):
+        low = min(low, dec)  # alt/az is RA/Dec here
         end = min(end, np.degrees(np.arccos(_unit(ra, dec) @ to_sun)))
         for i, j in ((early, late), (late, early)):
             flown = _unit(here[0] + (ra - here[0]) * i, here[1] + (dec - here[1]) * j)
             way = min(way, np.degrees(np.arccos((flown @ to_sun).max())))
     got = ptr._worst_landing((here[0] / 15, here[1]), (there[0] / 15, there[1]))
-    assert got == pytest.approx((way, end), abs=0.03)
+    assert got == pytest.approx((way, end, low), abs=0.03)
+
+
+def test_a_step_away_keeps_off_declinations_the_mount_cannot_reach(monkeypatch):
+    """Straight up in Dec leads furthest from this Sun, but past MAX_VIA_DEC."""
+    ptr = _pointer_at(monkeypatch, (100 / 15, 45.0), None)
+    here = (100 / 15, 78.0)
+    assert ptr._worst_landing(here, (100 / 15, 83.0))[1] > 33.0  # it would be a gain
+    away = ptr._step_away(here, 31.5)
+    assert away is not None and away[1] <= 80.0
+
+
+def test_losing_the_pointing_while_turning_away_stops_the_mount(monkeypatch):
+    ptr, _ = _near_the_sun(monkeypatch)
+    monkeypatch.setattr(ptr, "_goto_wait", lambda *a: setattr(ptr.sc, "rd", None))
+    with pytest.raises(PointingUnreadable, match="lost the pointing"):
+        ptr._turn_away(0.0, 25.0)
 
 
 def test_a_low_tube_below_the_sun_turns_away_under_the_escape_floor(monkeypatch):
@@ -1028,10 +1045,13 @@ def test_a_low_tube_below_the_sun_turns_away_under_the_escape_floor(monkeypatch)
 def test_turning_away_stops_when_no_step_helps_or_after_enough_of_them(monkeypatch):
     ptr, start = _near_the_sun(monkeypatch)
     with monkeypatch.context() as m:
-        m.setattr(Pointer, "_worst_landing", lambda *a: (29.9, 60.0))  # inside on the way
+        m.setattr(Pointer, "_worst_landing", lambda *a: (29.9, 60.0, 20.0))  # inside on the way
         with pytest.raises(SunGuard, match="no Sun-safe path"):
             ptr.point_to(0.0, 25.0)
-        m.setattr(Pointer, "_worst_landing", lambda *a: (31.0, 31.0))  # nearer at the end
+        m.setattr(Pointer, "_worst_landing", lambda *a: (31.0, 31.0, 20.0))  # nearer at the end
+        assert not ptr._turn_away(0.0, 25.0)
+        low = ptr.MIN_ALT_DEG - 0.7  # under the floor on the way, by more than a landing
+        m.setattr(Pointer, "_worst_landing", lambda *a: (31.0, 60.0, low))
         assert not ptr._turn_away(0.0, 25.0)
     assert ptr.sc.gotos == []
     steps = []
@@ -1049,6 +1069,36 @@ def test_a_blocked_slew_does_not_turn_away_for_nothing(monkeypatch):
     assert ptr.sc.gotos == []
 
 
+def test_a_refusal_after_turning_away_says_where_the_tube_stopped(monkeypatch):
+    ptr, _ = _near_the_sun(monkeypatch)
+    monkeypatch.setattr(ptr, "_slew", lambda *a: False)
+    with pytest.raises(SunGuard) as e:
+        ptr.point_to(0.0, 25.0)
+    az, alt = ptr.sky.radec_to_altaz(*ptr.sc.rd)
+    sep = ang_sep(az, alt, *ptr.sky.sun())
+    assert ptr.sc.gotos and f"stopped at ({az:.0f},{alt:.0f}), {sep:.1f} deg" in str(e.value)
+    ptr.sc.gotos.clear()
+    with pytest.raises(SunGuard) as e:  # far enough already: nothing moves now
+        ptr.point_to(0.0, 25.0)
+    assert ptr.sc.gotos == [] and "stopped at" not in str(e.value)
+
+
+def test_a_park_that_cannot_read_the_mount_says_what_to_do_once(monkeypatch):
+    ptr = _Ptr(FakeMount())
+    monkeypatch.setattr(ptr.sky, "sun", lambda when=None: (180.0, 20.0))
+
+    def dead():
+        raise ConnectionResetError("gone")
+
+    monkeypatch.setattr(ptr.sc, "equ_coord", dead)
+    with pytest.raises(ConnectionResetError, match=r"^gone\. The telescope may still be open"):
+        ptr.park()
+    stuck = SunGuard("stuck. Cover the aperture and move it by hand.")
+    monkeypatch.setattr(ptr.sc, "equ_coord", lambda: (_ for _ in ()).throw(stuck))
+    with pytest.raises(SunGuard, match=r"^stuck\. The telescope may still be open"):
+        ptr.park()
+
+
 @pytest.mark.parametrize("sun_alt, told", [(20.0, True), (-2.0, True), (-10.0, False)])
 @pytest.mark.parametrize("fail", [SunGuard("no way"), PointingError("y"), SeestarError("z")])
 def test_a_park_that_fails_in_daylight_says_what_to_do(monkeypatch, fail, sun_alt, told):
@@ -1061,7 +1111,7 @@ def test_a_park_that_fails_in_daylight_says_what_to_do(monkeypatch, fail, sun_al
     ptr.point_to = refuse
     with pytest.raises(type(fail), match=str(fail)) as e:
         ptr.park()
-    assert ("Cover it" in str(e.value)) is told and ptr.sc.parks == 0
+    assert ("cover it" in str(e.value)) is told and ptr.sc.parks == 0
 
 
 def test_a_tube_just_outside_the_cone_can_still_be_sent_away(monkeypatch):
@@ -1114,6 +1164,21 @@ def test_the_way_on_from_a_high_waypoint_allows_for_landing_off_it(monkeypatch):
     onward.update(sep=40.0, planning=True)
     ptr.point_to(20.0, 0.0)
     assert len(ptr.sc.gotos) == 2
+
+
+def test_a_second_leg_that_became_unsafe_gives_both_distances(monkeypatch):
+    ptr = _pointer_at(monkeypatch, (100 / 15, 0.0), (200 / 15, 0.0))
+    monkeypatch.setattr(Pointer, "plan_route", lambda *a: None)
+
+    def seps(self, rd0, rd1, margin=None):
+        if not self.sc.gotos:
+            return 90.0 if rd1[1] >= 55.0 or rd0[1] >= 55.0 else 10.0
+        return 29.25 if margin is None else 30.1
+
+    monkeypatch.setattr(Pointer, "path_min_sep", seps)
+    with pytest.raises(SunGuard, match=r"could now pass 30\.1 deg from it and needs 30\.8"):
+        ptr.point_to(20.0, 0.0)
+    assert len(ptr.sc.gotos) == 1
 
 
 def test_a_detour_is_a_last_resort_and_keeps_well_away_from_the_sun(monkeypatch):

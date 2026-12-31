@@ -443,14 +443,14 @@ docker run --user "$(id -u)" -e SEESTAR_HOST=<scope-ip> -e SEESTAR_PEM=/key.pem 
 
 terminus recomputes the Sun's position for the exact current time and refuses any
 pointing within `sun_cone_deg`, plus room for how far off its target a slew may land
-(about 1°, more near a celestial pole). Every slew is broken into small steps, each
-re-checked, so the tube cannot arc through the Sun between waypoints; a two-hop
-route re-checks clearance after the first leg lands, since a long slew can take
+(about 1°, more near a celestial pole). Every slew is checked along its whole path,
+however the two axes run, so the tube cannot arc through the Sun on the way; a longer
+route re-checks clearance after each leg lands, since a long slew can take
 minutes. If a slew or a park has no safe way because the tube is just outside the cone,
 it first steps away from the Sun and tries once more. A park that still fails in daylight
 leaves the arm open and says so: cover the scope or turn it away by hand. Even so:
-**run it with the scope in shade or well away from the Sun's part of the sky**, and keep a solar-safe cap/dew shield on. Pointing a small
-refractor at the Sun can destroy the sensor. Use at your own risk.
+**run it with the scope in shade or well away from the Sun's part of the sky**,
+and keep a solar-safe cap/dew shield on. Pointing a small refractor at the Sun can destroy the sensor. Use at your own risk.
 
 ## Further reading
 
