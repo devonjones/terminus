@@ -1,6 +1,9 @@
-"""A pretend telescope on 127.0.0.1:32323 (Alpaca) that takes its time to park.
+"""A pretend telescope on port 32323 (Alpaca) that takes its time to park.
 
-    python packaging/mock_scope.py [<seconds the stow takes>]
+    python packaging/mock_scope.py [<seconds the stow takes> [<address to listen on>]]
+
+Listens on 127.0.0.1 unless told otherwise. To try a real shutdown, run it on
+another computer: the one shutting down would take it along.
 
 Prints a line when a park starts and when the arm is stowed. Moves nothing.
 """
@@ -13,6 +16,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 STOW_S = float(sys.argv[1]) if len(sys.argv) > 1 else 20.0
+HOST = sys.argv[2] if len(sys.argv) > 2 else "127.0.0.1"
 utc = time.gmtime()
 STATE = {
     "rightascension": 3.0,
@@ -29,7 +33,7 @@ STATE = {
 def stow():
     time.sleep(STOW_S)
     STATE["declination"] = -90.0
-    print("mock scope: stowed", flush=True)
+    print(f"mock scope: stowed {time.strftime('%X')}", flush=True)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -55,11 +59,11 @@ class Handler(BaseHTTPRequestHandler):
             STATE["rightascension"] = float(form["RightAscension"])
             STATE["declination"] = float(form["Declination"])
         elif what == "park":
-            print("mock scope: parking", flush=True)
+            print(f"mock scope: parking {time.strftime('%X')}", flush=True)
             threading.Thread(target=stow, daemon=True).start()
         self.answer()
 
 
 if __name__ == "__main__":
     print("mock scope: ready", flush=True)
-    ThreadingHTTPServer(("127.0.0.1", 32323), Handler).serve_forever()
+    ThreadingHTTPServer((HOST, 32323), Handler).serve_forever()
