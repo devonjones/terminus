@@ -100,7 +100,13 @@ export async function view(
 }
 
 export async function startSidecar(o: StartOptions): Promise<Sidecar> {
-  const proc = spawn(o.command, o.args, { cwd: o.cwd, stdio: "pipe", windowsHide: true });
+  const proc = spawn(o.command, o.args, {
+    cwd: o.cwd,
+    stdio: "pipe",
+    windowsHide: true,
+    // Else Windows kills the engine the moment this process dies, before it can park.
+    detached: process.platform === "win32",
+  });
   const log = createWriteStream(o.logPath, { flags: "a" });
   log.on("error", (e) => console.error(`terminus: cannot write ${o.logPath}: ${e.message}`));
   proc.stderr!.pipe(log);

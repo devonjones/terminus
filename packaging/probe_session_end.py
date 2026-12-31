@@ -8,7 +8,8 @@ npm run build.
 Sends the window WM_QUERYENDSESSION and, if it agrees, WM_ENDSESSION. A real
 shutdown then also ends the engine after about 5 s, which this cannot do.
 
---crash kills the app's main process instead: the engine must still park, then exit.
+--crash starts a site build, which must open no console window, then kills the app's
+main process: the engine must still park, then exit.
 """
 
 import ctypes
@@ -63,6 +64,38 @@ def window(user32, pid):
     return found[0] if found else None
 
 
+def consoles(user32):
+    """The visible console windows: conhost's own, or Windows Terminal's."""
+    found = set()
+
+    def each(hwnd, _):
+        name = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(wintypes.HWND(hwnd), name, 256)
+        if user32.IsWindowVisible(wintypes.HWND(hwnd)) and name.value in (
+            "ConsoleWindowClass",
+            "CASCADIA_HOSTING_WINDOW_CLASS",
+        ):
+            found.add(hwnd)
+        return True
+
+    user32.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(each), 0)
+    return found
+
+
+def build_opens_console(user32, post):
+    """Start a build (of one photo, so it soon fails) and watch for a console window."""
+    before = consoles(user32)
+    photo = os.path.abspath("app/e2e/fixtures/site-fixture/photos/frame.jpg")
+    say("build:", post("/sites", {"photos": [photo]})[:160])
+    end = time.time() + 10
+    while time.time() < end:
+        if new := consoles(user32) - before:
+            say("console windows opened:", len(new))
+            return True
+        time.sleep(0.02)
+    return False
+
+
 def serving(url):
     try:
         socket.create_connection((url.hostname, url.port), timeout=2).close()
@@ -110,15 +143,21 @@ def main():
         time.sleep(1)
         with open(session, encoding="utf-8") as fh:
             s = json.load(fh)
-        req = urllib.request.Request(
-            s["sidecar"] + "/scope/connect",
-            json.dumps({"host": "127.0.0.1"}).encode(),
-            {"Authorization": f"Bearer {s['token']}", "Content-Type": "application/json"},
-        )
-        with urllib.request.urlopen(req, timeout=60) as r:
-            say("linked:", r.read()[:160])
+
+        def post(path, body):
+            req = urllib.request.Request(
+                s["sidecar"] + path,
+                json.dumps(body).encode(),
+                {"Authorization": f"Bearer {s['token']}", "Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.read()
+
+        say("linked:", post("/scope/connect", {"host": "127.0.0.1"})[:160])
         if "--crash" in sys.argv:
-            return crash(app, urllib.parse.urlparse(s["sidecar"]))
+            opened = build_opens_console(user32, post)
+            say("RESULT: a build opened a console window" if opened else "no console window opened")
+            return crash(app, urllib.parse.urlparse(s["sidecar"])) or int(opened)
         asked = time.time()
         if "--after-close" in sys.argv:  # close the window, then shut down during the park
             user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE

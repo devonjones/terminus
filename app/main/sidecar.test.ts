@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("node:child_process", () => ({ spawn: vi.fn() }));
 const logStream = new PassThrough();
+logStream.setMaxListeners(0); // every test here starts an engine on this one log
 vi.mock("node:fs", () => ({ createWriteStream: () => logStream }));
 
 import { spawn } from "node:child_process";
@@ -114,6 +115,23 @@ describe("startSidecar", () => {
     proc.stdin.emit("error", new Error("EPIPE"));
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("EACCES"));
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("EPIPE"));
+  });
+});
+
+describe("an app crash", () => {
+  const real = process.platform;
+  afterEach(() => Object.defineProperty(process, "platform", { value: real }));
+
+  it.each([
+    ["win32", true],
+    ["linux", false],
+  ])("on %s, starts the engine detached: %s", async (platform, detached) => {
+    Object.defineProperty(process, "platform", { value: platform });
+    health();
+    const p = startSidecar(opts);
+    proc.stdout.write('{"port": 1, "token": "t"}\n');
+    await p;
+    expect(spawn).toHaveBeenLastCalledWith("py", opts.args, expect.objectContaining({ detached }));
   });
 });
 
