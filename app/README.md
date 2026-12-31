@@ -21,8 +21,9 @@ telescope has not oriented yet.
 
 ## How the pieces talk
 
-The main process spawns `python -m terminus.server`, using the repo's
-`.venv` (override with `TERMINUS_PYTHON`). The sidecar binds 127.0.0.1 on a
+The main process spawns the engine: in dev `python -m terminus.server` from the
+repo's `.venv` (override with `TERMINUS_PYTHON`), in a packaged build the frozen
+`terminus-engine`. The sidecar binds 127.0.0.1 on a
 free port and prints `{"port", "token"}` on stdout. Main then checks `/health`
 and refuses a sidecar whose version differs from `package.json`, so bump
 `app/package.json` together with `pyproject.toml` and `src/terminus/__init__.py`
@@ -31,7 +32,7 @@ named IPC functions, and main checks each argument before forwarding it.
 
 Quitting closes the sidecar's stdin, and the sidecar parks the scope and
 exits. If the main process crashes, the OS closes the pipe, so the sidecar
-still parks. A kill (the fallback after 5 s) skips the park on Windows.
+still parks. A kill (the fallback after 5 min) skips the park on Windows.
 
 The sidecar's stderr, including every line of a site build, goes to
 `<logs>/sidecar.log`: `%APPDATA%\terminus\logs` on Windows,
@@ -89,8 +90,7 @@ re-projected in JavaScript. Rough spin rotates the photo and its lines
 together. For now the angle lives only in the sidecar's memory (`state.spin`)
 and resets when a site is opened; export (terminus-71.7) will keep it.
 
-**Hugin will ship with the app** (terminus-71.6, which also owes Hugin's GPL
-notices and source offer). A packaged build will pass `--hugin
+**Hugin ships with the app.** A packaged build passes `--hugin
 <resources>/hugin/bin`, and the engine runs every Hugin tool from there
 (`mosaic.HUGIN_BIN`), never from PATH. In dev, main passes `app/vendor/hugin/bin`
 if it exists, and otherwise the sidecar falls back to PATH.
@@ -126,8 +126,31 @@ npm run e2e              # launches Electron; needs a display (CI uses xvfb-run)
 add CPU torch by hand in `%LOCALAPPDATA%\terminus\src`:
 `.venv\Scripts\python -m pip install torch torchvision --index-url
 https://download.pytorch.org/whl/cpu` and then `... pip install transformers`.
-Whether a release ships torch and the (non-commercial) SegFormer weights is
-terminus-71.6.
+The installer ships neither torch nor the model (see below).
+
+## Windows installer
+
+`.github/workflows/windows-app.yml` builds it on `windows-latest`, because
+nothing here cross-compiles. Run it by hand, or let a PR that touches the
+packaging run it. It uploads a workflow artifact and publishes nothing.
+
+1. `packaging/engine.spec`: PyInstaller freezes `terminus.server` into
+   `resources\engine`. Freeze without the dev group (`uv sync --no-dev --group
+package`): with pytest installed, astropy's plotting module stops the build.
+2. `packaging/hugin_windows.py`: fetches the pinned, hash-checked Hugin and keeps
+   the six tools, the DLLs they load, Microsoft's runtime and cpfind's cloud model.
+3. `npm run dist:win`: electron-builder makes a per-user NSIS installer.
+4. `packaging/smoke_installer.ps1`: installs it, builds a site from synthetic
+   photos (`smoke_build.py`), and opens and closes the window.
+
+- **Hugin, libpano13 and Exiv2 are GPL.** The workflow puts their source in
+  `gpl-sources/`. Wherever the installer is offered, offer that folder beside it.
+- **No SegFormer.** NVIDIA licenses the weights for research and evaluation only,
+  so the installer neither ships nor downloads them, and `engine.spec` excludes
+  torch. The app reads sky by colour, and the Horizon tab says so.
+- **Upgrading or uninstalling never kills a running app** (`installer.nsh`): the
+  engine has to park the telescope first, so the installer asks you to close it.
+- **Unsigned.** SmartScreen warns on first run: "More info", then "Run anyway".
 
 ## Dev mode
 

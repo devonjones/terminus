@@ -45,7 +45,7 @@ class MosaicError(RuntimeError):
 
 
 # Where the Hugin tools live. None means PATH, which suits the CLI on a machine
-# where someone installed Hugin. The desktop app will ship its own Hugin and set
+# where someone installed Hugin. The desktop app ships its own Hugin and sets
 # this, so it never depends on what the user's machine has.
 HUGIN_BIN = None
 
@@ -75,6 +75,24 @@ def require_hugin():
         )
 
 
+def _hugin_path(path):
+    """Hugin's Windows tools open files through the ANSI code page, so a folder
+    outside it (a non-Latin user name) is handed over by its 8.3 name.
+
+    shortcut: a photo whose own name is outside the code page, or a drive with
+    8.3 names turned off, still fails; stage under ASCII names if that bites.
+    """
+    if os.name != "nt" or path.isascii() or not os.path.isabs(path):
+        return path
+    import ctypes
+
+    folder, name = os.path.split(path)
+    short = ctypes.create_unicode_buffer(32768)
+    if not ctypes.windll.kernel32.GetShortPathNameW(folder, short, len(short)):
+        return path
+    return os.path.join(short.value, name)
+
+
 def _run(cmd, cwd=None, on_line=None):
     """Run a Hugin tool. `on_line`, if given, sees each line of its output as it
     is printed (stderr folded in), so a watcher can follow a long cpfind."""
@@ -82,10 +100,10 @@ def _run(cmd, cwd=None, on_line=None):
     if tool is None and HUGIN_BIN is not None:
         # Never fall back to PATH: the app must run the Hugin it ships.
         raise MosaicError(f"{cmd[0]} is missing from {HUGIN_BIN}")
-    cmd = [tool or cmd[0], *cmd[1:]]
+    cmd = [_hugin_path(a) for a in (tool or cmd[0], *cmd[1:])]
     try:
         if on_line is None:
-            p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+            p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace")
             if p.returncode != 0:
                 raise MosaicError(f"{cmd[0]} failed: {p.stderr.strip()[:400]}")
             return p.stdout
@@ -145,13 +163,17 @@ def _follow_cpfind(names):
     return on_line
 
 
+# Hugin writes file names into a .pto in the system's own encoding, so every .pto is
+# opened with encoding="locale": the frozen engine's default is UTF-8 (engine.spec).
+
+
 def _set_lens(pto, entries):
     """Rewrite each i-line's projection and field of view.
 
     entries: {basename: (projection_code, hfov_degrees)}
     """
     out = []
-    for line in open(pto):
+    for line in open(pto, encoding="locale"):
         if line.startswith("i "):
             name = os.path.basename(re.search(r'n"([^"]+)"', line).group(1))
             if name in entries:
@@ -159,7 +181,7 @@ def _set_lens(pto, entries):
                 line = re.sub(r"\bf\d+\b", f"f{f}", line, count=1)
                 line = re.sub(r"\bv[0-9.]+\b", f"v{v:.4f}", line, count=1)
         out.append(line)
-    with open(pto, "w") as fh:
+    with open(pto, "w", encoding="locale") as fh:
         fh.writelines(out)
 
 
@@ -174,7 +196,7 @@ def _emit(**event):
 
 def _control_points(pto):
     names, pairs = [], []
-    for line in open(pto):
+    for line in open(pto, encoding="locale"):
         if line.startswith("i "):
             names.append(os.path.basename(re.search(r'n"([^"]+)"', line).group(1)))
         elif line.startswith("c "):
@@ -380,7 +402,7 @@ def render_photometric(final_pto, work_dir, prefix="figure"):
 def source_images(pto):
     """The image filenames a project references, in image-line order."""
     names = []
-    with open(pto) as fh:
+    with open(pto, encoding="locale") as fh:
         for line in fh:
             if line.startswith("i "):
                 m = re.search(r'n"([^"]*)"', line)
@@ -434,7 +456,7 @@ def remap_labels(pto, work_dir, label_for, prefix="label"):
     require_hugin()
     out_pto = os.path.join(work_dir, prefix + ".pto")
     names = source_images(pto)
-    with open(pto) as fh, open(out_pto, "w") as out:
+    with open(pto, encoding="locale") as fh, open(out_pto, "w", encoding="locale") as out:
         for line in fh:
             if line.startswith("i "):
                 m = re.search(r'n"([^"]*)"', line)
@@ -593,7 +615,7 @@ def _layer(path):
 
 def canvas_size(pto):
     """The (width, height) a rendered project's layers are placed on."""
-    with open(pto) as fh:
+    with open(pto, encoding="locale") as fh:
         for line in fh:
             if line.startswith("p "):
                 w, h = re.search(r"\bw(\d+)", line), re.search(r"\bh(\d+)", line)

@@ -27,9 +27,14 @@ const h = vi.hoisted(() => {
     request: vi.fn(async (_sc: unknown, p: string, body?: unknown) => ({ p, body })),
     view: vi.fn(async (_sc: unknown, p: string) => ({ view: p })),
     showOpenDialog: vi.fn(),
+    existsSync: vi.fn(() => false), // no vendored Hugin, whatever this checkout holds
   };
 });
 
+vi.mock("node:fs", async (original) => ({
+  ...(await original<typeof import("node:fs")>()),
+  existsSync: h.existsSync,
+}));
 vi.mock("electron", () => ({
   app: h.app,
   BrowserWindow: class {
@@ -329,17 +334,25 @@ describe("sidecar arguments", () => {
     expect(args).not.toContain("--hugin");
   });
 
-  it("a packaged build always passes its bundled Hugin", async () => {
+  it.each([
+    ["win32", "terminus-engine.exe"],
+    ["linux", "terminus-engine"],
+  ])("a packaged build on %s runs its own %s and Hugin", async (platform, exe) => {
+    const real = process.platform;
+    Object.defineProperty(process, "platform", { value: platform });
     h.app.isPackaged = true;
     const resources = (process as unknown as { resourcesPath?: string }).resourcesPath;
     (process as unknown as { resourcesPath: string }).resourcesPath = "/opt/terminus/resources";
     try {
       await boot();
-      const args: string[] = h.startSidecar.mock.calls[0][0].args;
+      const { command, args } = h.startSidecar.mock.calls[0][0];
+      expect(command).toBe(path.join("/opt/terminus/resources", "engine", exe));
+      expect(args[0]).toBe("--sites"); // no `-m terminus.server`: the engine is the program
       expect(args[args.indexOf("--hugin") + 1]).toBe(
         path.join("/opt/terminus/resources", "hugin", "bin"),
       );
     } finally {
+      Object.defineProperty(process, "platform", { value: real });
       h.app.isPackaged = false;
       (process as unknown as { resourcesPath?: string }).resourcesPath = resources;
     }

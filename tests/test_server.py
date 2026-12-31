@@ -1194,6 +1194,26 @@ def test_the_pipeline_entry_point_exits_and_takes_its_tool_down_on_eof(tmp_path)
         raise AssertionError("the pipeline's Hugin tool outlived it")
 
 
+def test_hugin_on_windows_gets_the_short_name_of_a_folder_outside_the_code_page(monkeypatch):
+    import ctypes
+
+    from terminus import mosaic
+
+    def short_name(folder, buf, size):
+        buf.value = folder.replace("観測", "ABCD~1")
+        return len(buf.value)
+
+    kernel32 = types.SimpleNamespace(GetShortPathNameW=short_name)
+    monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(kernel32=kernel32), raising=False)
+    with monkeypatch.context() as m:
+        m.setattr(os, "name", "nt")
+        got = [mosaic._hugin_path(p) for p in ("/u/観測/work/p0.jpg", "/u/a/p0.jpg", "--multirow")]
+        kernel32.GetShortPathNameW = lambda *a: 0  # no such name on this drive
+        kept = mosaic._hugin_path("/u/観測/p0.jpg")
+    assert got == ["/u/ABCD~1/work/p0.jpg", "/u/a/p0.jpg", "--multirow"]
+    assert kept == "/u/観測/p0.jpg"
+
+
 def test_a_busy_build_refuses_before_copying_anything(serve, tmp_path, monkeypatch):
     from terminus.server import sites
 

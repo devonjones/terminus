@@ -196,8 +196,8 @@ function registerIpc(sc: Sidecar, win: () => BrowserWindow | undefined) {
   });
 }
 
-// A packaged app will carry its own Hugin (terminus-71.6); in dev, a vendored copy
-// if there is one, else PATH.
+// A packaged app carries its own Hugin; in dev, a vendored copy if there is one,
+// else PATH.
 function huginDir(): string | undefined {
   if (app.isPackaged) return path.join(process.resourcesPath, "hugin", "bin");
   const vendored = path.resolve(__dirname, "..", "vendor", "hugin", "bin");
@@ -221,24 +221,34 @@ function createWindow() {
   return win;
 }
 
-async function boot() {
-  // ponytail: dev only; the packaged frozen sidecar (PyInstaller) lands with terminus-71.6.
+// How to start the engine: the frozen one a packaged app carries (packaging/engine.spec),
+// or the repo's .venv in dev.
+function engine(): { command: string; args: string[]; cwd: string } {
+  if (app.isPackaged) {
+    const dir = path.join(process.resourcesPath, "engine");
+    const exe = process.platform === "win32" ? "terminus-engine.exe" : "terminus-engine";
+    return { command: path.join(dir, exe), args: [], cwd: dir };
+  }
   const repo = path.resolve(__dirname, "..", "..");
   const venvPython = process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python";
   const python = process.env.TERMINUS_PYTHON ?? path.join(repo, venvPython);
+  return { command: python, args: ["-m", "terminus.server"], cwd: repo };
+}
+
+async function boot() {
   mkdirSync(path.dirname(logPath()), { recursive: true });
   const hugin = huginDir();
+  const { command, args, cwd } = engine();
   const sc = (sidecar = await startSidecar({
-    command: python,
+    command,
     args: [
-      "-m",
-      "terminus.server",
+      ...args,
       "--sites",
       path.join(app.getPath("userData"), "sites"),
       ...(hugin ? ["--hugin", hugin] : []),
       ...(dev ? ["--dev"] : []),
     ],
-    cwd: repo,
+    cwd,
     logPath: logPath(),
     expectedVersion: app.getVersion(),
   }));

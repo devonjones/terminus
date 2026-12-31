@@ -13,7 +13,7 @@ A site is a folder under the sites root that the app owns:
 
 The same files the CLI writes, so the CLI can still open a site. The pipeline
 runs the engine's own code in a child process of this program (see `Jobs`).
-The packaged app will ship its own frozen Python and Hugin (terminus-71.6), so
+The packaged app ships its own frozen Python and Hugin (packaging/), so
 nothing here may depend on a `terminus` command or anything else on the machine.
 """
 
