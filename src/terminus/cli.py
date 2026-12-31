@@ -43,6 +43,7 @@ from .sweep import (
     PointingUnreadable,
     Sky,
     SunGuard,
+    ang_sep,
     below_day_floor,
     classify,
     column_touches_sun,
@@ -54,6 +55,7 @@ from .sweep import (
     scan_horizon_night,
     set_channel,
     sky_reference,
+    wrap180,
 )
 
 
@@ -132,6 +134,44 @@ def cmd_preflight(sc, cfg, args):
         if column_touches_sun(sky, a, s["alt_min"], s["alt_max"], s["sun_cone_deg"])
     ]
     print(f"azimuths touching the Sun cone: {blocked or 'none'}")
+    if getattr(args, "solve", False) and not args.dry_run:
+        _solve_check(sc, sky, rd)
+
+
+def _solve_check(sc, sky, rd):
+    """Compare where the mount says it points with where the stars say it does. No slew."""
+    if not hasattr(sc, "solve"):
+        raise SeestarError("Alpaca cannot plate solve: --solve needs the native link")
+    if sky.sun()[1] >= NIGHT_SUN_ALT:
+        raise SeestarError(f"--solve needs stars: wait until the Sun is below {NIGHT_SUN_ALT:.0f}")
+    if rd is None or is_stowed(rd):
+        raise SeestarError("--solve needs the arm open and pointing at clear sky")
+    polar_err = sc.polar_error()
+    if polar_err:
+        print(
+            "scope's last polar alignment: off by {:.2f} deg (x {:+.2f}, y {:+.2f});\n"
+            "  out of date if the mount was moved since".format(*polar_err)
+        )
+    else:
+        print("scope's last polar alignment: none stored")
+    try:
+        set_channel(sc, night=True)
+        before = sc.equ_coord()
+        solved = sc.solve()
+        mount = sc.equ_coord()
+    finally:
+        sc.stop_view()
+    if before is None or mount is None:
+        raise SeestarError("the mount did not report where it points; nothing to compare")
+    was, said, true = (sky.radec_to_altaz(*c) for c in (before, mount, solved))
+    if ang_sep(*was, *said) > 0.05:
+        raise SeestarError("the mount moved during the solve (is it tracking?); try again")
+    print(f"solved:   az {true[0]:.2f} alt {true[1]:.2f}")
+    print(
+        f"pointing error here: {ang_sep(*true, *said):.2f} deg "
+        f"(az {wrap180(true[0] - said[0]):+.2f}, alt {true[1] - said[1]:+.2f}, sky minus mount)\n"
+        "  one position only: this is not the polar error, and it differs elsewhere"
+    )
 
 
 def cmd_point(sc, cfg, args):
@@ -2395,7 +2435,10 @@ def main(argv=None):
     )
     p.add_argument("--config", default="config.toml")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("preflight")
+    pf = sub.add_parser("preflight")
+    pf.add_argument("--solve", action="store_true",
+                    help="at night: plate solve where the scope points now and print the mount's "
+                         "error. No slew, but it replaces the scope's current view")  # fmt: skip
     pp = sub.add_parser("point")
     pp.add_argument("az", type=float)
     pp.add_argument("alt", type=float)

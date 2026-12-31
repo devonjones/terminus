@@ -237,6 +237,42 @@ class Seestar:
         about east (az 88 alt 4, 2026-10-05). Over Alpaca, Unpark does not open it."""
         return self.call("scope_move_to_horizon")
 
+    def polar_error(self):
+        """The scope's own last polar-alignment error (total, x, y) in degrees, or None.
+
+        As old as that alignment: it does not know if the mount was moved since.
+        """
+        r = self.call("get_3p_pa_state").get("result")
+        e = r.get("pa_error") if isinstance(r, dict) else None
+        return (e["total"], e["x"], e["y"]) if e else None
+
+    def solve(self, timeout=60):
+        """Plate solve the live star view: where the tube points, (ra_hours, dec_deg) in ICRS.
+
+        Method behaviour is from github.com/zmerlynn/seestar-spec (static analysis of 9.31).
+        Code 0 only means the solver answered, so `state` decides. Until the new solve
+        begins, the scope still returns the previous result: ignore it until it changes.
+        """
+        old = self.call("get_solve_result").get("result")
+        started = self.call("start_solve")
+        if not _zero(started.get("code")):
+            raise SeestarError(f"the scope refused to plate solve: {started}")
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            time.sleep(1)
+            r = self.call("get_solve_result").get("result")
+            if not isinstance(r, dict) or r == old:
+                continue
+            old = None
+            if r.get("state") == "fail":
+                raise SeestarError(
+                    f"the plate solve failed ({r.get('star_number', 'unknown')} stars found): "
+                    "cloud, focus, or terrain in the view?"
+                )
+            if r.get("state") == "complete" and r.get("ra_dec"):
+                return jnow_to_icrs(*r["ra_dec"])
+        raise SeestarError(f"no plate solve after {timeout} s")
+
     # ---- imaging ---------------------------------------------------------
     def start_view(self, mode="scenery"):
         return self.call("iscope_start_view", {"mode": mode})

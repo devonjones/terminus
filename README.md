@@ -367,6 +367,7 @@ that type column as a hint, not a measurement.
 
 ```bash
 terminus preflight                 # connect, show Sun + which azimuths it blocks
+terminus preflight --solve         # ...at night: plate solve here, print the mount's pointing error
 terminus point 75 45               # slew to az 75 / alt 45 (Sun-guarded), verify
 terminus point 75 20 --expose 2    # ...then take a 2 s raw frame (--save f.npy keeps it)
 terminus classify                  # sky / vegetation / structure at current pointing
