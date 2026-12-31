@@ -27,13 +27,19 @@ const h = vi.hoisted(() => {
     request: vi.fn(async (_sc: unknown, p: string, body?: unknown) => ({ p, body })),
     view: vi.fn(async (_sc: unknown, p: string) => ({ view: p })),
     showOpenDialog: vi.fn(),
-    existsSync: vi.fn(() => false), // no vendored Hugin, whatever this checkout holds
+    showMessageBox: vi.fn(async () => ({ response: 1 })),
+    // No vendored Hugin, whatever this checkout holds.
+    existsSync: vi.fn((file: string) => file.endsWith("sites")),
+    readdirSync: vi.fn((): string[] => []), // no telescope left open
+    rmSync: vi.fn(),
   };
 });
 
 vi.mock("node:fs", async (original) => ({
   ...(await original<typeof import("node:fs")>()),
   existsSync: h.existsSync,
+  readdirSync: h.readdirSync,
+  rmSync: h.rmSync,
 }));
 vi.mock("electron", () => ({
   app: h.app,
@@ -41,7 +47,11 @@ vi.mock("electron", () => ({
     static getAllWindows = () => [];
     loadFile = vi.fn();
   },
-  dialog: { showErrorBox: h.showErrorBox, showOpenDialog: h.showOpenDialog },
+  dialog: {
+    showErrorBox: h.showErrorBox,
+    showOpenDialog: h.showOpenDialog,
+    showMessageBox: h.showMessageBox,
+  },
   ipcMain: { handle: (ch: string, fn: (...a: unknown[]) => unknown) => h.handlers.set(ch, fn) },
   session: { defaultSession: { setPermissionRequestHandler: vi.fn() } },
 }));
@@ -374,7 +384,8 @@ describe("lifecycle", () => {
       "terminus engine stopped",
       expect.stringContaining("SIGKILL"),
     );
-    expect(h.app.quit).toHaveBeenCalled();
+    await vi.waitFor(() => expect(h.app.quit).toHaveBeenCalled());
+    expect(h.showMessageBox).not.toHaveBeenCalled(); // no telescope was left open
   });
 
   it("does not report the engine's exit during a quit", async () => {
@@ -392,6 +403,116 @@ describe("lifecycle", () => {
     // Long enough for the park the sidecar runs on its way out, not the 5 s default.
     expect(h.stopSidecar).toHaveBeenCalledWith(proc, 5 * 60_000);
     await vi.waitFor(() => expect(h.app.quit).toHaveBeenCalled());
+  });
+
+  describe("a telescope left open", () => {
+    const note = path.join(os.tmpdir(), "terminus-main-test", "sites", "telescope-open-10.5.2.65");
+    const leaveOpen = () =>
+      h.readdirSync.mockReturnValue(["a-site", "telescope.lock", path.basename(note)]);
+    afterEach(() => h.readdirSync.mockReturnValue([]));
+    const pending = () => {
+      let answer!: (response: number) => void;
+      h.showMessageBox.mockReturnValueOnce(
+        new Promise((r) => (answer = (response) => r({ response }))),
+      );
+      return (response: number) => answer(response);
+    };
+    const asked = () => vi.waitFor(() => expect(h.showMessageBox).toHaveBeenCalledOnce());
+    const quit = () => vi.waitFor(() => expect(h.app.quit).toHaveBeenCalled());
+
+    it("is told on closing, and a second close does not dismiss it", async () => {
+      await boot();
+      leaveOpen();
+      const answer = pending();
+      let parked!: () => void;
+      h.stopSidecar.mockReturnValueOnce(new Promise<void>((r) => (parked = r)));
+      h.app.emit("will-quit", { preventDefault: vi.fn() });
+      await new Promise((r) => setTimeout(r));
+      expect(h.showMessageBox).not.toHaveBeenCalled(); // the park may yet succeed
+      parked();
+      await asked();
+      expect(h.showMessageBox).toHaveBeenCalledWith(
+        expect.objectContaining({
+          detail: expect.stringContaining("10.5.2.65"),
+          buttons: ["It is closed", "Remind me next time"],
+          defaultId: 1,
+          cancelId: 1,
+        }),
+      );
+      const again = { preventDefault: vi.fn() };
+      h.app.emit("will-quit", again);
+      expect(again.preventDefault).toHaveBeenCalled();
+      expect(h.app.quit).not.toHaveBeenCalled();
+      answer(1); // remind me: the note stays
+      await quit();
+      expect(h.rmSync).not.toHaveBeenCalled();
+    });
+
+    it("is told at the next start, before a telescope can be linked", async () => {
+      leaveOpen();
+      const answer = pending();
+      const booted = boot();
+      await asked();
+      expect(h.startSidecar).not.toHaveBeenCalled();
+      answer(0);
+      await booted;
+      expect(h.rmSync).toHaveBeenCalledWith(note, { force: true });
+      expect(h.app.quit).not.toHaveBeenCalled();
+    });
+
+    it("is told of each telescope", async () => {
+      h.readdirSync.mockReturnValue(["telescope-open-a", "telescope-open-b"]);
+      await boot();
+      expect(h.showMessageBox).toHaveBeenCalledTimes(2);
+    });
+
+    it("quits after the answer if asked to while the start-up warning was up", async () => {
+      leaveOpen();
+      const answer = pending();
+      void boot();
+      await asked();
+      const e = { preventDefault: vi.fn() };
+      h.app.emit("before-quit");
+      h.app.emit("will-quit", e);
+      expect(e.preventDefault).toHaveBeenCalled();
+      expect(h.app.quit).not.toHaveBeenCalled();
+      answer(1);
+      await quit();
+      expect(h.startSidecar).not.toHaveBeenCalled();
+    });
+
+    it("is told even when the engine will not start", async () => {
+      leaveOpen();
+      await boot(async () => Promise.reject(new Error("ENOENT")));
+      expect(h.showMessageBox).toHaveBeenCalledOnce();
+    });
+
+    it("is told when the engine dies, before the app goes", async () => {
+      await boot();
+      leaveOpen();
+      const answer = pending();
+      proc.emit("exit", null, "SIGKILL");
+      await asked();
+      expect(h.app.quit).not.toHaveBeenCalled();
+      answer(1);
+      await quit();
+    });
+
+    it("is told in a plain box if the note cannot be read, and the app still goes", async () => {
+      await boot();
+      h.readdirSync.mockImplementationOnce(() => {
+        throw new Error("EACCES");
+      });
+      h.app.emit("will-quit", { preventDefault: vi.fn() });
+      await quit();
+      expect(h.showErrorBox).toHaveBeenCalledWith(
+        "The telescope may still be open",
+        expect.stringContaining("EACCES"),
+      );
+      const after = { preventDefault: vi.fn() };
+      h.app.emit("will-quit", after);
+      expect(after.preventDefault).not.toHaveBeenCalled();
+    });
   });
 
   it("lets the quit through once the sidecar has exited", async () => {

@@ -34,6 +34,11 @@ Quitting closes the sidecar's stdin, and the sidecar parks the scope and
 exits. If the main process crashes, the OS closes the pipe, so the sidecar
 still parks. A kill (the fallback after 5 min) skips the park on Windows.
 
+While a telescope is linked the sites folder holds `telescope-open-<host>`. A
+disconnect or closing park that succeeds removes it. If it is still there when
+the engine has gone, or at the next start, the app warns that the telescope may
+still be open; answering "It is closed" removes it too.
+
 The sidecar's stderr, including every line of a site build, goes to
 `<logs>/sidecar.log`: `%APPDATA%\terminus\logs` on Windows,
 `~/.config/terminus/logs` on Linux.

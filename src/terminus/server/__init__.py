@@ -398,7 +398,13 @@ class _Handler(BaseHTTPRequestHandler):
         with sv.linking:
             if sv.scope.link != "none":
                 return self._send(409, {"error": "a telescope is already linked; disconnect first"})
-            sv.scope = scopes.AlpacaScope(host)
+            scope = scopes.AlpacaScope(host)
+            try:
+                scopes.note_open(sv.sites_root, host)
+            except SeestarError:
+                scope.close()
+                raise
+            sv.scope = scope
         log.info("scope linked: %s", host)
         self._send(200, sv.snapshot())
 
@@ -436,6 +442,8 @@ class _Handler(BaseHTTPRequestHandler):
         sv = self.server
         with sv.linking:
             sv.scope.park()
+            if sv.scope.link != "none":
+                scopes.note_parked(sv.sites_root, sv.scope.host)
             sv.scope.close()
             sv.scope = scopes.NoScope()
         log.info("scope unlinked")
@@ -582,6 +590,11 @@ def _shutdown(server):
         with server.linking:
             try:
                 server.scope.park()
+                if server.scope.link != "none":
+                    scopes.note_parked(server.sites_root, server.scope.host)
+            except Exception:  # the app only sees the engine go; the note makes it warn
+                log.exception("the closing park failed: the telescope may still be open")
+                raise
             finally:
                 server.scope.close()
     finally:

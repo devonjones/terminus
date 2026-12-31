@@ -8,6 +8,7 @@ what this reports.
 import io
 import json
 import logging
+import os
 import socket
 import time
 
@@ -89,6 +90,27 @@ class NoScope:
 
     def close(self):
         pass
+
+
+# One empty file per telescope in the sites folder, from the link until terminus has parked
+# it and let go. Whatever ends the engine first leaves it, and the app warns (main.ts).
+OPEN = "telescope-open-"
+
+
+def note_open(root, host):
+    try:
+        open(os.path.join(root, OPEN + host), "w").close()
+    except OSError as e:
+        raise SeestarError(f"could not record that the telescope is open: {e.strerror}") from e
+
+
+def note_parked(root, host):
+    try:
+        os.remove(os.path.join(root, OPEN + host))
+    except FileNotFoundError:  # the user answered the app's warning
+        pass
+    except OSError:  # parked all the same; the app warns once too often
+        log.exception("could not clear the open-telescope note")
 
 
 class AlpacaScope:

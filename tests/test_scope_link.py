@@ -70,7 +70,7 @@ class FakeLink:
 
 
 @pytest.fixture
-def linked(serve, monkeypatch):  # noqa: F811
+def linked(serve, monkeypatch, tmp_path):  # noqa: F811
     made = []
 
     def make(host):
@@ -78,7 +78,7 @@ def linked(serve, monkeypatch):  # noqa: F811
         return made[-1]
 
     monkeypatch.setattr(scopes, "AlpacaScope", make)
-    return serve(), made
+    return serve(sites_root=str(tmp_path)), made
 
 
 @pytest.mark.parametrize("host", ["", "http://10.5.2.65", "10.5.2.65:32323", "a b", 7, None])
@@ -183,6 +183,63 @@ def test_discover_finds_an_alpaca_reply_and_ignores_noise():
     conforms("ScopeList", {"scopes": found})
 
 
+@pytest.mark.parametrize("how", ["disconnect", "exit"])
+def test_only_a_park_that_succeeds_clears_the_open_telescope_note(linked, tmp_path, caplog, how):
+    """The app warns the user while the note is there (terminus-74)."""
+    import terminus.server as server_module
+
+    s, made = linked
+    note, other = (tmp_path / f"telescope-open-10.5.2.{n}" for n in (65, 66))  # as in main.ts
+    other.touch()  # left open earlier
+
+    def let_go():
+        if how == "exit":
+            server_module._shutdown(s)
+        else:
+            assert call(s, "POST", "/scope/disconnect", {})[0] in (200, 502)
+
+    call(s, "POST", "/scope/connect", {"host": "10.5.2.65"})
+    assert note.exists()
+    made[0].fail = SeestarError("no answer")
+    if how == "exit":
+        with pytest.raises(SeestarError):
+            let_go()
+        assert "may still be open" in caplog.text
+    else:
+        let_go()
+    assert note.exists()
+    made[0].fail = None
+    let_go()
+    assert not note.exists() and other.exists()
+    if how == "disconnect":
+        assert call(s, "POST", "/scope/disconnect", {})[0] == 200, "again, with nothing linked"
+
+
+def test_disconnecting_nothing_keeps_an_earlier_engines_note(linked, tmp_path):
+    s, _ = linked
+    note = tmp_path / (scopes.OPEN + "10.5.2.65")
+    note.touch()
+    assert call(s, "POST", "/scope/disconnect", {})[0] == 200
+    assert note.exists()
+
+
+def test_a_note_that_cannot_be_written_or_cleared(linked, tmp_path):
+    """Unwritten refuses the link; uncleared does not undo a good park."""
+    s, made = linked
+    host = {"host": "10.5.2.65"}
+    note = tmp_path / (scopes.OPEN + "10.5.2.65")
+    note.mkdir()  # neither open() nor os.remove() works on a folder
+    code, body = call(s, "POST", "/scope/connect", host)
+    assert code == 502 and "could not record" in body["error"] and made[0].calls == ["close"]
+    note.rmdir()
+    assert call(s, "POST", "/scope/connect", host)[0] == 200
+    note.unlink()
+    note.mkdir()
+    assert call(s, "POST", "/scope/disconnect", {})[0] == 200
+    note.rmdir()
+    assert call(s, "POST", "/scope/connect", host)[0] == 200, "and linking works again"
+
+
 class _Ptr(Pointer):
     """Pointer with the slew recorded and the stow's Sun separation chosen."""
 
@@ -256,7 +313,7 @@ def test_shutdown_waits_for_a_park_already_under_way():
 
     server = types.SimpleNamespace(
         linking=threading.Lock(),
-        scope=types.SimpleNamespace(park=park, close=lambda: None),
+        scope=types.SimpleNamespace(link="none", park=park, close=lambda: None),
         jobs=types.SimpleNamespace(stop=lambda: None),
         server_close=lambda: None,
     )
@@ -307,12 +364,12 @@ def test_discover_through_the_sidecar(linked, monkeypatch):
     conforms("ScopeList", body)
 
 
-def test_a_failed_connect_leaves_nothing_linked(serve, monkeypatch):  # noqa: F811
+def test_a_failed_connect_leaves_nothing_linked(serve, monkeypatch, tmp_path):  # noqa: F811
     def unreachable(host):
         raise SeestarError("Alpaca request failed after 3 tries")
 
     monkeypatch.setattr(scopes, "AlpacaScope", unreachable)
-    s = serve()
+    s = serve(sites_root=str(tmp_path))
     code, body = call(s, "POST", "/scope/connect", {"host": "10.5.2.65"})
     assert code == 502 and "3 tries" in body["error"]
     assert call(s, "GET", "/state")[1]["scope"] == {"link": "none", "host": None}
@@ -459,12 +516,12 @@ class FrameLink(FakeLink):
 
 
 @pytest.fixture
-def framed(serve, monkeypatch):  # noqa: F811
+def framed(serve, monkeypatch, tmp_path):  # noqa: F811
     made = []
     monkeypatch.setattr(
         scopes, "AlpacaScope", lambda host: made.append(FrameLink(host)) or made[-1]
     )
-    s = serve()
+    s = serve(sites_root=str(tmp_path))
     call(s, "POST", "/scope/connect", {"host": "10.5.2.65"})
     return s, made
 
