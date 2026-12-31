@@ -660,12 +660,16 @@ class Pointer:
         """How far off its plan a route of single-axis legs can be flown, in degrees.
 
         A goto lands anywhere within ARRIVE_DEG. At Dec D that is up to
-        ARRIVE_DEG / cos(D) of RA, which the mount may carry down to the equator
-        by moving Dec first, or pick up there by moving RA first; the Dec error
-        adds to it. So a waypoint at Dec 80 needs 3.5 deg, and one at Dec 87, 11.5.
+        asin(sin(ARRIVE_DEG) / cos(D)) of RA, which the mount may carry down to
+        the equator by moving Dec first, or pick up there by moving RA first; the
+        Dec error adds to it. So a waypoint at Dec 80 needs 3.5 deg, and one at
+        Dec 87, 11.6. With the pole itself in reach any RA is possible: 180.
         """
         highest = max(abs(dec) for _ra, dec in waypoints)
-        return ARRIVE_DEG * math.hypot(1.0, 1.0 / math.cos(math.radians(highest)))
+        off_ra = math.sin(math.radians(ARRIVE_DEG)) / math.cos(math.radians(highest))
+        if off_ra >= 1.0:
+            return 180.0
+        return math.hypot(ARRIVE_DEG, math.degrees(math.asin(off_ra)))
 
     def _safe_routes(self, rd0, candidates, margin=lambda waypoints: 0.0):
         """The candidates that keep outside the cone, by `margin(waypoints)`, and

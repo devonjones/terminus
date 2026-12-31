@@ -1449,9 +1449,9 @@ decision the operator can act on.
 
 **Mostly closed in simulation 2026-12-31 (terminus-54), not yet flown.** Routes driven one axis at a
 time had already opened most of these slews. Most of the rest needed a third leg: step aside in
-declination or in RA, travel, then come in (`Pointer.detours`). Over 480 plans (240 random daylight
-slews that needed a route, each with a floor of −5° and of 0°) the old planner refused 22 and the new
-one 1, with the same 30° cone. They had been route shapes nobody had offered, not a cone too wide.
+declination or in RA, travel, then come in (`Pointer.detours`). Over 536 plans (268 random daylight
+slews that needed a route, each with a floor of −5° and of 0°) the old planner refused 25 and the new
+one 5, with the same 30° cone. They had been route shapes nobody had offered, not a cone too wide.
 
 **A route is flown from where the mount landed, not from its waypoint.** A goto counts as arrived 0.6°
 off (`ARRIVE_DEG`), and near a pole that is many degrees of RA: 0.55° at Dec 87 is 11°. If the mount

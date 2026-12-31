@@ -692,25 +692,60 @@ def test_a_detour_reaches_what_was_refused(monkeypatch, when, start, target, mou
             assert abs(dra) <= 6.0 + 1e-9, "the mount could go the other way round"
 
 
-@pytest.mark.parametrize("off_ra, off_dec", [(1, 0), (-1, 0), (0, 1), (0, -1), (0.7, -0.7)])
-@pytest.mark.parametrize("dec_from, dec_to", [(-15, 80), (80, -15), (40, 60), (0, 0)])
-def test_the_landing_error_bounds_what_a_bad_landing_does(off_ra, off_dec, dec_from, dec_to):
-    """Both ends of a leg off by ARRIVE_DEG, in every axis order: no point of it is further
-    from the planned leg than `landing_error` says."""
+def _unit(ra_deg, dec):
+    ra, dec = np.radians(ra_deg), np.radians(dec)
+    return np.stack([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)], axis=-1)
 
-    def land(ra_deg, dec, sign):
-        return ra_deg + sign * 0.6 * off_ra / np.cos(np.radians(dec)), dec + sign * 0.6 * off_dec
 
-    t = np.linspace(0, 1, 60)
+def _landings(ra_deg, dec, off=0.6):
+    """Points a true `off` degrees from a waypoint, one every 30 deg of bearing."""
+    b, d, o = np.radians(np.arange(0, 360, 30)), np.radians(dec), np.radians(off)
+    sin_dec = np.sin(d) * np.cos(o) + np.cos(d) * np.sin(o) * np.cos(b)
+    dra = np.arctan2(np.sin(b) * np.sin(o) * np.cos(d), np.cos(o) - np.sin(d) * sin_dec)
+    return list(zip(ra_deg + np.degrees(dra), np.degrees(np.arcsin(sin_dec)), strict=True))
+
+
+@pytest.mark.parametrize(
+    "dec_from, dec_to, ra_to",
+    [
+        (-15, 80, 100),
+        (80, -15, 100),
+        (15, -80, 100),  # the southern end counts too
+        (-15, 88.5, 100),  # where 0.6 / cos(Dec) is already 0.7 deg short
+        (-5, 5, 100),  # where the Dec error counts as much as the RA error
+        (0, 0, 150),
+        (60, 60, 150),
+    ],
+)
+def test_the_landing_error_bounds_what_a_bad_landing_does(dec_from, dec_to, ra_to):
+    """Both ends of a leg land ARRIVE_DEG off, each in any direction, and the mount moves in
+    any axis order: no point of it is further from the planned leg than `landing_error` says."""
+    t = np.linspace(0, 1, 400)
+    planned = _unit(100 + (ra_to - 100) * t, dec_from + (dec_to - dec_from) * t)
+    t = np.linspace(0, 1, 101)
     late, early = np.maximum(0, 2 * t - 1), np.minimum(1, 2 * t)
-    ra_to = 100.0 if dec_from != dec_to else 150.0
-    planned = list(zip(100 + (ra_to - 100) * t, dec_from + (dec_to - dec_from) * t, strict=True))
-    bound = Pointer.landing_error([(0.0, dec_from), (0.0, dec_to)])
-    for sign in (1, -1):
-        (ra0, dec0), (ra1, dec1) = land(100, dec_from, sign), land(ra_to, dec_to, -sign)
-        for i, j in ((t, t), (early, late), (late, early)):
-            for ra, dec in zip(ra0 + (ra1 - ra0) * i, dec0 + (dec1 - dec0) * j, strict=True):
-                assert min(ang_sep(ra, dec, *p) for p in planned) <= bound + 0.2  # 0.2: spacing
+    worst = 0.0
+    for ra0, dec0 in _landings(100, dec_from):
+        for ra1, dec1 in _landings(ra_to, dec_to):
+            for i, j in ((t, t), (early, late), (late, early)):
+                flown = _unit(ra0 + (ra1 - ra0) * i, dec0 + (dec1 - dec0) * j)
+                nearest = (flown @ planned.T).max(axis=1).min()
+                worst = max(worst, np.degrees(np.arccos(min(1.0, nearest))))
+    assert worst <= Pointer.landing_error([(0.0, dec_from), (0.0, dec_to)]) + 0.02  # sampling
+
+
+def test_a_landing_that_can_reach_the_pole_has_no_useful_bound():
+    assert Pointer.landing_error([(0.0, 89.5)]) == Pointer.landing_error([(0.0, -90.0)]) == 180.0
+
+
+def _fly_this_route(monkeypatch, sky, sun, waypoints):
+    """Make `point_to` drive `waypoints` with the Sun at `sun`, all in (RA hours, Dec):
+    alt/az is replaced by RA/Dec, since the sphere is the same one."""
+    monkeypatch.setattr(sky, "radec_to_altaz", lambda ra, dec, when=None: (ra * 15.0, dec))
+    monkeypatch.setattr(sky, "altaz_to_radec", lambda az, alt, when=None: (az / 15.0, alt))
+    monkeypatch.setattr(sky, "sun", lambda when=None: (sun[0] * 15.0, sun[1]))
+    monkeypatch.setattr(Pointer, "_safe_routes", lambda *a: [(0, 0, "a", waypoints)])
+    monkeypatch.setattr(Pointer, "path_min_sep", lambda *a: 0.0)  # not one direct slew
 
 
 @pytest.mark.parametrize("nearest", ["ra_first", "dec_first", "together"])
@@ -719,12 +754,7 @@ def test_each_leg_is_checked_in_every_axis_order(monkeypatch, nearest):
     here, waypoint = (10.0, 0.0), (13.0, 40.0)
     beside = {"ra_first": (13.3, -2.0), "dec_first": (9.8, 45.0), "together": (11.5, 20.0)}[nearest]
     sky = _morning(monkeypatch)
-    # Work in RA/Dec throughout: the sphere is the same one.
-    monkeypatch.setattr(sky, "radec_to_altaz", lambda ra, dec, when=None: (ra * 15.0, dec))
-    monkeypatch.setattr(sky, "altaz_to_radec", lambda az, alt, when=None: (az / 15.0, alt))
-    monkeypatch.setattr(sky, "sun", lambda when=None: (beside[0] * 15.0, beside[1]))
-    monkeypatch.setattr(Pointer, "_safe_routes", lambda *a: [(0, 0, "a", [waypoint])])
-    monkeypatch.setattr(Pointer, "path_min_sep", lambda *a: 0.0)  # not one direct slew
+    _fly_this_route(monkeypatch, sky, beside, [waypoint])
     orders = {
         "together": [waypoint],
         "ra_first": [(waypoint[0], here[1]), waypoint],
@@ -739,6 +769,17 @@ def test_each_leg_is_checked_in_every_axis_order(monkeypatch, nearest):
         with nullcontext() if flies else pytest.raises(SunGuard, match="stopped being safe"):
             ptr.point_to(waypoint[0] * 15.0, waypoint[1])
         assert bool(ptr.sc.gotos) is flies
+
+
+def test_the_legs_still_to_come_are_checked_before_the_first_one(monkeypatch):
+    """The Sun sits beside the second leg, so the mount must not even start."""
+    sky = _morning(monkeypatch)
+    _fly_this_route(monkeypatch, sky, (12.0, 45.0), [(10.0, 40.0), (13.0, 40.0)])
+    ptr = Pointer(_Mount((10.0, 0.0)), sky, 10.0, 5.0)
+    ptr.MIN_ALT_DEG = -90.0
+    with pytest.raises(SunGuard, match="stopped being safe"):
+        ptr.point_to(13.0 * 15.0, 40.0)
+    assert ptr.sc.gotos == []
 
 
 def test_a_detour_that_only_just_clears_the_cone_is_refused(monkeypatch):
@@ -762,8 +803,7 @@ def test_a_detour_near_the_pole_needs_the_margin_of_its_highest_declination(monk
     ptr.MIN_ALT_DEG = 0.0
     here, there = sky.altaz_to_radec(1.82, 37.10), sky.altaz_to_radec(123.65, 13.58)
     assert ptr._safe_routes(here, ptr.detours(here, there), lambda _wps: 0.6) != []
-    plan = ptr.plan_route(here, there)
-    assert plan is None or ptr.route_min_sep(here, plan[1]) >= 30.0 + ptr.landing_error(plan[1])
+    assert ptr.plan_route(here, there) is None
 
 
 def test_a_detour_is_a_last_resort_and_keeps_well_away_from_the_sun(monkeypatch):
