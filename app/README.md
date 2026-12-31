@@ -35,7 +35,8 @@ exits. The window stays until then, and makes a Windows shutdown or logoff
 wait too, unless the user picks "Shut down anyway" or Windows forces it. If the
 main process crashes, the OS closes the pipe and the sidecar still parks. On
 Windows that takes a detached sidecar: an ordinary child dies with the app. A
-kill (the fallback after 5 min) skips the park there.
+kill (the fallback after 5 min) skips the park there. So does closing the empty
+console window that the dev engine (not the packaged one) opens on Windows.
 
 While a telescope is linked the sites folder holds `telescope-open-<host>`. A
 disconnect or closing park that succeeds removes it. If it is still there when

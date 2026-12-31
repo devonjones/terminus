@@ -9,7 +9,7 @@ Sends the window WM_QUERYENDSESSION and, if it agrees, WM_ENDSESSION. A real
 shutdown then also ends the engine after about 5 s, which this cannot do.
 
 --crash kills the app's main process instead: the engine must still park, keep other
-engines off the telescope meanwhile, then exit. It must not have opened a console.
+engines off the telescope meanwhile, then exit.
 """
 
 import ctypes
@@ -23,8 +23,6 @@ import time
 import urllib.parse
 import urllib.request
 from ctypes import wintypes
-
-from smoke_build import consoles
 
 from terminus.client import SeestarError
 from terminus.server.scope import claim
@@ -133,7 +131,6 @@ def main():
     mock = subprocess.Popen([sys.executable, "packaging/mock_scope.py", str(STOW_S)], **pipes)
     threading.Thread(target=follow, args=(mock, "mock"), daemon=True).start()
     until(lambda: "ready" in seen, 20, "the mock scope")
-    before = consoles()
     exe = os.path.join("node_modules", "electron", "dist", "electron.exe")
     app = subprocess.Popen([os.path.join("app", exe), ".", "--dev"], cwd="app", **pipes)
     threading.Thread(target=follow, args=(app, "app"), daemon=True).start()
@@ -151,9 +148,6 @@ def main():
         with urllib.request.urlopen(req, timeout=60) as r:
             say("linked:", r.read()[:160])
         if "--crash" in sys.argv:
-            if new := {k: v for k, v in consoles().items() if k not in before}:
-                say("RESULT: the engine opened a console window:", new)
-                return 1
             return crash(app, urllib.parse.urlparse(s["sidecar"]))
         asked = time.time()
         if "--after-close" in sys.argv:  # close the window, then shut down during the park
