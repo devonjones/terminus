@@ -632,10 +632,9 @@ class Pointer:
         shortest of what is left — rather than requiring that ALL shapes be safe,
         which is a test no route has to pass once we are the one driving.
 
-        If none is left, try the detours. They must clear the cone by ARRIVE_DEG
-        as well, because a goto that lands that far off counts as arrived. The
-        widest berth wins and cost only breaks ties: the mount has refused gotos
-        that were outside our cone (FIRMWARE_SUN_MARGIN).
+        If none is left, try the detours. They must clear the cone by their
+        `landing_error` as well. The widest berth wins and cost only breaks ties:
+        the mount has refused gotos that were outside our cone (FIRMWARE_SUN_MARGIN).
         """
         candidates = list(self.routes(rd0, rd1))
         # The below-horizon corridor, in both directions. It is usually the
@@ -648,21 +647,33 @@ class Pointer:
             wps = self.corridor_route(az0, alt0, az1, alt1, clockwise)
             if wps:
                 candidates.append((f"corridor/{'cw' if clockwise else 'ccw'}", wps))
-        if safe := self._safe_routes(rd0, candidates, self.cone):
+        if safe := self._safe_routes(rd0, candidates):
             _sep, cost, name, wps = min(safe, key=lambda t: t[1])
-        elif safe := self._safe_routes(rd0, self.detours(rd0, rd1), self.cone + ARRIVE_DEG):
+        elif safe := self._safe_routes(rd0, self.detours(rd0, rd1), self.landing_error):
             _sep, cost, name, wps = min(safe, key=lambda t: (-round(t[0]), t[1]))
         else:
             return None
         return name, wps, cost
 
-    def _safe_routes(self, rd0, candidates, clear):
-        """The candidates that stay `clear` degrees from the Sun and above the mount's floor,
-        as (closest approach to the Sun, cost, name, waypoints)."""
+    @staticmethod
+    def landing_error(waypoints):
+        """How far off its plan a route of single-axis legs can be flown, in degrees.
+
+        A goto lands anywhere within ARRIVE_DEG. At Dec D that is up to
+        ARRIVE_DEG / cos(D) of RA, which the mount may carry down to the equator
+        by moving Dec first, or pick up there by moving RA first; the Dec error
+        adds to it. So a waypoint at Dec 80 needs 3.5 deg, and one at Dec 87, 11.5.
+        """
+        highest = max(abs(dec) for _ra, dec in waypoints)
+        return ARRIVE_DEG * math.hypot(1.0, 1.0 / math.cos(math.radians(highest)))
+
+    def _safe_routes(self, rd0, candidates, margin=lambda waypoints: 0.0):
+        """The candidates that keep outside the cone, by `margin(waypoints)`, and
+        above the mount's floor, as (closest approach to the Sun, cost, name, waypoints)."""
         return [
             (sep, self.route_cost(rd0, wps), name, wps)
             for name, wps in candidates
-            if (sep := self.route_min_sep(rd0, wps)) >= clear
+            if (sep := self.route_min_sep(rd0, wps)) >= self.cone + margin(wps)
             and self.route_min_alt(rd0, wps) >= self.MIN_ALT_DEG - ROUTE_FLOOR_SLACK_DEG
         ]
 
@@ -861,8 +872,7 @@ class Pointer:
             # Some shape is unsafe, which used to end the attempt. It no longer
             # has to: the reason the old code had to assume the worst shape is
             # that it handed the mount one goto and had no say in the route. Here
-            # we DRIVE the route, and every leg changes one axis only — which the
-            # mount can perform in exactly one way.
+            # we DRIVE the route, and every leg changes one axis only.
             name, waypoints, _cost = plan
             log_name = name  # kept for the failure message below
             for i, wp in enumerate(waypoints):
@@ -874,17 +884,15 @@ class Pointer:
                 if here is None:
                     raise PointingUnreadable("lost the pointing mid-route; refusing to continue")
                 self._sun_check(*self.sky.radec_to_altaz(*here))
-                # From where it landed the leg to `wp` moves BOTH axes a little, so
-                # the mount may take them together or either one first. Near a pole
-                # that matters: 0.55 deg off at Dec 87 is 11 deg of RA, and Dec
-                # first carries all of it down to the equator (26 deg from the Sun
-                # on a route planned at 33, simulated 2026-12-31).
+                # From where it landed the leg to `wp` moves BOTH axes, so the mount
+                # may take them together or either one first. Near a pole that
+                # matters: 0.55 deg off at Dec 87 is 11 deg of RA.
                 corners = ([], [(wp[0], here[1])], [(here[0], wp[1])])
                 if min(self.route_min_sep(here, c + waypoints[i:]) for c in corners) < self.cone:
                     raise SunGuard(
                         f"the {log_name} route stopped being safe partway "
                         f"(leg {i + 1} of {len(waypoints)}); the Sun has moved or the "
-                        "mount did not arrive. Nothing further was commanded."
+                        "mount landed off its waypoint. Nothing further was commanded."
                     )
                 self._goto_wait(*wp, SETTLE if i == len(waypoints) - 1 else 0.3)
         else:

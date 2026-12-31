@@ -1456,9 +1456,11 @@ one 1, with the same 30° cone. They had been route shapes nobody had offered, n
 **A route is flown from where the mount landed, not from its waypoint.** A goto counts as arrived 0.6°
 off (`ARRIVE_DEG`), and near a pole that is many degrees of RA: 0.55° at Dec 87 is 11°. If the mount
 then moves Dec first, the whole error comes down to the equator with it. A route planned at 33° from
-the Sun flew at 26° in simulation. No fixed margin bounds that, so before every leg `point_to` checks
-the way to the next waypoint in every axis order, from the pointing it reads back. Detours also have
-to clear the cone by `ARRIVE_DEG`, and one slew of the six on the ticket stays refused for it.
+the Sun flew at 26° in simulation. So before every leg `point_to` checks the way to the next waypoint
+in every axis order, from the pointing it reads back. That still misses where the leg will *end*, so a
+detour must also clear the cone by `Pointer.landing_error`, which grows with the highest declination
+on the route: 0.85° at the equator, 3.5° at Dec 80. One slew of the six on the ticket stays refused for
+it. Ordinary routes and direct slews do not have that margin (terminus-48h).
 
 ---
 
