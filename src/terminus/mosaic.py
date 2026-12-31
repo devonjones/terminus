@@ -163,13 +163,17 @@ def _follow_cpfind(names):
     return on_line
 
 
+# Hugin writes file names into a .pto in the system's own encoding, so every .pto is
+# opened with encoding="locale": the frozen engine's default is UTF-8 (engine.spec).
+
+
 def _set_lens(pto, entries):
     """Rewrite each i-line's projection and field of view.
 
     entries: {basename: (projection_code, hfov_degrees)}
     """
     out = []
-    for line in open(pto):
+    for line in open(pto, encoding="locale"):
         if line.startswith("i "):
             name = os.path.basename(re.search(r'n"([^"]+)"', line).group(1))
             if name in entries:
@@ -177,7 +181,7 @@ def _set_lens(pto, entries):
                 line = re.sub(r"\bf\d+\b", f"f{f}", line, count=1)
                 line = re.sub(r"\bv[0-9.]+\b", f"v{v:.4f}", line, count=1)
         out.append(line)
-    with open(pto, "w") as fh:
+    with open(pto, "w", encoding="locale") as fh:
         fh.writelines(out)
 
 
@@ -192,7 +196,7 @@ def _emit(**event):
 
 def _control_points(pto):
     names, pairs = [], []
-    for line in open(pto):
+    for line in open(pto, encoding="locale"):
         if line.startswith("i "):
             names.append(os.path.basename(re.search(r'n"([^"]+)"', line).group(1)))
         elif line.startswith("c "):
@@ -398,7 +402,7 @@ def render_photometric(final_pto, work_dir, prefix="figure"):
 def source_images(pto):
     """The image filenames a project references, in image-line order."""
     names = []
-    with open(pto) as fh:
+    with open(pto, encoding="locale") as fh:
         for line in fh:
             if line.startswith("i "):
                 m = re.search(r'n"([^"]*)"', line)
@@ -452,7 +456,7 @@ def remap_labels(pto, work_dir, label_for, prefix="label"):
     require_hugin()
     out_pto = os.path.join(work_dir, prefix + ".pto")
     names = source_images(pto)
-    with open(pto) as fh, open(out_pto, "w") as out:
+    with open(pto, encoding="locale") as fh, open(out_pto, "w", encoding="locale") as out:
         for line in fh:
             if line.startswith("i "):
                 m = re.search(r'n"([^"]*)"', line)
@@ -611,7 +615,7 @@ def _layer(path):
 
 def canvas_size(pto):
     """The (width, height) a rendered project's layers are placed on."""
-    with open(pto) as fh:
+    with open(pto, encoding="locale") as fh:
         for line in fh:
             if line.startswith("p "):
                 w, h = re.search(r"\bw(\d+)", line), re.search(r"\bh(\d+)", line)

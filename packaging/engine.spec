@@ -29,6 +29,8 @@ a = Analysis(
 exe = EXE(
     PYZ(a.pure),
     a.scripts,
+    # UTF-8 files and output: Windows' own code page cannot spell every user folder.
+    [("X utf8=1", None, "OPTION")],
     exclude_binaries=True,
     name="terminus-engine",
     console=True,  # the app talks to it over stdin and stdout, and hides the window

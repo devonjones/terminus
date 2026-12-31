@@ -57,7 +57,7 @@ def main(engine, hugin=None):
         ifd[0x920A] = float(ifd[0xA405])
         img = scene()
         for i, az in enumerate((100, 130, 160, 190)):
-            path = os.path.join(site, "photos", f"p{i}.jpg")
+            path = os.path.join(site, "photos", f"é{i}.jpg")
             Image.fromarray(view(img, az, 0)).save(path, quality=95, exif=exif)
         cmd = [os.path.abspath(engine), "--pipeline", site]
         if hugin:
