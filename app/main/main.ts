@@ -298,6 +298,8 @@ async function boot() {
       ...args,
       "--sites",
       sitesDir(),
+      "--log",
+      logPath(),
       ...(hugin ? ["--hugin", hugin] : []),
       ...(dev ? ["--dev"] : []),
     ],

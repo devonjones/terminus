@@ -1,6 +1,6 @@
 """The desktop app's sidecar: a local HTTP API the Electron shell starts and stops.
 
-    python -m terminus.server [--dev]
+    python -m terminus.server --sites DIR [--log FILE] [--hugin DIR] [--dev]
 
 Binds 127.0.0.1 on a free port and prints one JSON line to stdout,
 ``{"port": N, "token": "..."}``. Every request must carry ``Authorization:
@@ -448,12 +448,13 @@ class _Handler(BaseHTTPRequestHandler):
         sv = self.server
         with sv.linking:
             sv.scope.park()
-            if sv.scope.link != "none":
+            if sv.claim:  # nothing was linked: parking and letting go are no-ops
                 scopes.note_parked(sv.sites_root, sv.scope.host)
             sv.scope.close()
             sv.scope = scopes.NoScope()
-            if sv.claim:  # nothing was linked: parking and letting go are no-ops
+            if sv.claim:
                 sv.claim.close()
+                sv.claim = None
         log.info("scope unlinked")
         self._send(200, sv.snapshot())
 
@@ -558,6 +559,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="python -m terminus.server", description=__doc__)
     p.add_argument("--dev", action="store_true", help="enable /dev/state")
     p.add_argument("--sites", help="the folder that holds the app's sites (required to serve)")
+    p.add_argument("--log", help="append the log to this file; default: stderr")
     p.add_argument("--hugin", help="the bundled Hugin tools; default: look them up on PATH")
     p.add_argument("--pipeline", metavar="SITE", help=argparse.SUPPRESS)  # the build child
     p.add_argument("--kind", choices=sites.KINDS, default="build", help=argparse.SUPPRESS)
@@ -571,8 +573,13 @@ def main(argv=None):
         return sites.run_pipeline(args.pipeline, args.kind)
     if not args.sites:
         p.error("--sites is required")
+    # The engine's own handle on the log, so a park after the app crashes is recorded.
     logging.basicConfig(
-        stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
+        handlers=[
+            logging.FileHandler(args.log, encoding="utf-8") if args.log else logging.StreamHandler()
+        ],
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
     )
     _outlive_the_app()
     # A POSIX kill (SIGTERM) must still reach the park in `finally`.
@@ -585,6 +592,7 @@ def main(argv=None):
         threading.Thread(target=_stop_on_eof, args=(server,), daemon=True).start()
         server.serve_forever()
     finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second one must not end the park
         _shutdown(server)
 
 
@@ -611,10 +619,16 @@ def _shutdown(server):
         server.linking.acquire()
         try:
             server.scope.park()
-            if server.scope.link != "none":
+            if server.claim:
                 scopes.note_parked(server.sites_root, server.scope.host)
-        except Exception:  # the app only sees the engine go; the note makes it warn
+                log.info("telescope parked on closing")
+        except Exception:  # the app may be gone, and then only the log can say so
             log.exception("the closing park failed: the telescope may still be open")
+            if server.claim:  # the user may have answered the app's warning meanwhile
+                try:
+                    scopes.note_open(server.sites_root, server.scope.host)
+                except SeestarError:
+                    log.exception("and the app will not warn about it")
             raise
         finally:
             server.scope.close()

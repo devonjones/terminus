@@ -144,6 +144,40 @@ def test_disconnecting_with_nothing_linked_is_fine(linked):
     assert code == 200 and st["scope"]["link"] == "none" and not made
 
 
+@pytest.mark.parametrize("how", ["disconnect", "exit"])
+def test_only_a_park_that_succeeds_clears_the_open_telescope_note(linked, tmp_path, caplog, how):
+    """The app warns the user while the note is there (terminus-74)."""
+    import terminus.server as server_module
+
+    s, made = linked
+    note, other = (tmp_path / f"telescope-open-10.5.2.{n}" for n in (65, 66))  # as in main.ts
+    other.touch()  # left open earlier
+
+    def let_go():
+        if how == "exit":
+            server_module._shutdown(s)
+        else:
+            assert call(s, "POST", "/scope/disconnect", {})[0] in (200, 502)
+
+    call(s, "POST", "/scope/connect", {"host": "10.5.2.65"})
+    assert note.exists()
+    made[0].fail = SeestarError("no answer")
+    if how == "exit":
+        note.unlink()  # "It is closed", answered while the engine was still parking
+        with pytest.raises(SeestarError):
+            let_go()
+        assert "may still be open" in caplog.text
+        s.linking.release()  # an engine exits only once; try the other outcome too
+    else:
+        let_go()
+    assert note.exists()
+    made[0].fail = None
+    let_go()
+    assert not note.exists() and other.exists()
+    if how == "disconnect":
+        assert call(s, "POST", "/scope/disconnect", {})[0] == 200, "again, with nothing linked"
+
+
 def test_a_second_engine_waits_for_the_first_to_let_go(linked, serve, tmp_path):  # noqa: F811
     """The first may be parking after its app crashed (terminus-4q8)."""
     s, made = linked
@@ -202,39 +236,6 @@ def test_discover_finds_an_alpaca_reply_and_ignores_noise():
     srv.close()
     assert found == [{"host": "127.0.0.1", "port": 32323}]
     conforms("ScopeList", {"scopes": found})
-
-
-@pytest.mark.parametrize("how", ["disconnect", "exit"])
-def test_only_a_park_that_succeeds_clears_the_open_telescope_note(linked, tmp_path, caplog, how):
-    """The app warns the user while the note is there (terminus-74)."""
-    import terminus.server as server_module
-
-    s, made = linked
-    note, other = (tmp_path / f"telescope-open-10.5.2.{n}" for n in (65, 66))  # as in main.ts
-    other.touch()  # left open earlier
-
-    def let_go():
-        if how == "exit":
-            server_module._shutdown(s)
-        else:
-            assert call(s, "POST", "/scope/disconnect", {})[0] in (200, 502)
-
-    call(s, "POST", "/scope/connect", {"host": "10.5.2.65"})
-    assert note.exists()
-    made[0].fail = SeestarError("no answer")
-    if how == "exit":
-        with pytest.raises(SeestarError):
-            let_go()
-        assert "may still be open" in caplog.text
-        s.linking.release()  # an engine exits only once; try the other outcome too
-    else:
-        let_go()
-    assert note.exists()
-    made[0].fail = None
-    let_go()
-    assert not note.exists() and other.exists()
-    if how == "disconnect":
-        assert call(s, "POST", "/scope/disconnect", {})[0] == 200, "again, with nothing linked"
 
 
 def test_disconnecting_nothing_keeps_an_earlier_engines_note(linked, tmp_path):
@@ -349,7 +350,8 @@ def test_shutdown_waits_for_a_park_already_under_way():
 
     server = types.SimpleNamespace(
         linking=threading.Lock(),
-        scope=types.SimpleNamespace(link="none", park=park, close=lambda: None),
+        scope=types.SimpleNamespace(park=park, close=lambda: None),
+        claim=None,
         jobs=types.SimpleNamespace(stop=lambda: None),
         server_close=lambda: None,
     )

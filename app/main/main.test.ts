@@ -344,6 +344,9 @@ describe("sidecar arguments", () => {
     const args: string[] = h.startSidecar.mock.calls[0][0].args;
     const at = args.indexOf("--sites");
     expect(args[at + 1]).toBe(path.join(os.tmpdir(), "terminus-main-test", "sites"));
+    expect(args[args.indexOf("--log") + 1]).toBe(
+      path.join(os.tmpdir(), "terminus-main-test", "sidecar.log"),
+    );
     expect(args).not.toContain("--hugin");
   });
 

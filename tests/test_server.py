@@ -958,7 +958,8 @@ def test_shutdown_parks_first_and_every_step_survives_a_failure(failing):
     server = types.SimpleNamespace(
         # Taken before the park and never given back: there is no release() to call.
         linking=types.SimpleNamespace(acquire=lambda: calls.append(("lock", server.closing))),
-        scope=types.SimpleNamespace(link="none", park=step("park"), close=step("unlink")),
+        scope=types.SimpleNamespace(park=step("park"), close=step("unlink")),
+        claim=None,
         jobs=types.SimpleNamespace(stop=step("stop")),
         server_close=step("close"),
     )
@@ -968,6 +969,21 @@ def test_shutdown_parks_first_and_every_step_survives_a_failure(failing):
     else:
         server_module._shutdown(server)
     assert calls == [("lock", True), "park", "unlink", "stop", "close"]
+
+
+def test_the_engine_logs_to_its_own_file_and_a_second_sigterm_cannot_end_the_park(tmp_path):
+    log = tmp_path / "sidecar.log"
+    log.write_text("an earlier run\n")
+    code = (
+        "import signal, sys, terminus.server as s\n"
+        "s._shutdown = lambda _: print(signal.getsignal(signal.SIGTERM) == signal.SIG_IGN)\n"
+        "s.main(sys.argv[1:])"
+    )
+    args = [sys.executable, "-c", code, "--sites", str(tmp_path), "--log", str(log)]
+    p = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    assert p.stdout.splitlines()[-1] == "True"
+    assert log.read_text().startswith("an earlier run\n")
+    assert "terminus sidecar" in log.read_text() and "terminus sidecar" not in p.stderr
 
 
 def test_a_slew_that_waited_its_turn_is_refused_once_the_app_is_closing(serve):
