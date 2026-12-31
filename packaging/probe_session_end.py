@@ -1,23 +1,31 @@
 """Windows: end the session under the app, as a shutdown does, and time the park.
 
-    python packaging/probe_session_end.py [--after-close]
+    python packaging/probe_session_end.py [--after-close | --crash]
 
 Run it from the repo root, after these in app/: npm ci, npx --no install-electron,
 npm run build.
 
 Sends the window WM_QUERYENDSESSION and, if it agrees, WM_ENDSESSION. A real
 shutdown then also ends the engine after about 5 s, which this cannot do.
+
+--crash kills the app's main process instead: the engine must still park, keep other
+engines off the telescope meanwhile, then exit.
 """
 
 import ctypes
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 from ctypes import wintypes
+
+from terminus.client import SeestarError
+from terminus.server.scope import claim
 
 STOW_S = 20
 T0 = time.time()
@@ -59,6 +67,59 @@ def window(user32, pid):
     return found[0] if found else None
 
 
+def serving(url):
+    try:
+        socket.create_connection((url.hostname, url.port), timeout=2).close()
+        return True
+    except OSError:
+        return False
+
+
+def claimed():
+    """Whether an engine holds the telescope (app.getPath("userData")/sites)."""
+    try:
+        claim(os.path.join(os.environ["APPDATA"], "terminus", "sites")).close()
+        return False
+    except SeestarError:
+        return True
+
+
+def process_on(port):
+    """A handle to the process that listens on a port."""
+    ask = f"(Get-NetTCPConnection -State Listen -LocalPort {port}).OwningProcess"
+    pid = subprocess.check_output(["powershell", "-NoProfile", "-Command", ask], timeout=60)
+    handle = ctypes.windll.kernel32.OpenProcess(0x100000, False, int(pid))  # SYNCHRONIZE
+    assert handle, f"cannot watch process {pid}"
+    return handle
+
+
+def crash(app, url):
+    """Kill only the app's main process. The engine must park the scope and then go."""
+    engine = process_on(url.port)
+    asked = time.time()
+    app.kill()
+    app.wait(10)
+    say("the app was killed; engine still serving:", serving(url))
+    held = claimed()
+    # The engine serves until it has parked, so once it is gone there is no more to see.
+    while time.time() - asked < STOW_S + 60 and "stowed" not in seen and serving(url):
+        held = held and claimed()
+        time.sleep(0.5)
+    time.sleep(1)  # for the mock's last line to arrive
+    say("seconds after the crash:", {k: round(seen[k] - asked, 1) for k in ("parking", "stowed") if k in seen})  # fmt: skip
+    if "stowed" not in seen:
+        say("RESULT: the engine did NOT park after the app crashed")
+        return 1
+    if not held:
+        say("RESULT: another engine could have taken the telescope during the park")
+        return 1
+    if ctypes.windll.kernel32.WaitForSingleObject(engine, 30_000) or claimed():
+        say("RESULT: the engine parked, but did not exit and let go of the telescope")
+        return 1
+    say("RESULT: the engine parked the scope after the app crashed, then exited")
+    return 0
+
+
 def main():
     user32 = ctypes.WinDLL("user32")
     user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
@@ -88,6 +149,8 @@ def main():
         )
         with urllib.request.urlopen(req, timeout=60) as r:
             say("linked:", r.read()[:160])
+        if "--crash" in sys.argv:
+            return crash(app, urllib.parse.urlparse(s["sidecar"]))
         asked = time.time()
         if "--after-close" in sys.argv:  # close the window, then shut down during the park
             user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE

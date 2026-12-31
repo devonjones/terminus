@@ -33,9 +33,10 @@ named IPC functions, and main checks each argument before forwarding it.
 Quitting closes the sidecar's stdin, and the sidecar parks the scope and
 exits. The window stays until then, and makes a Windows shutdown or logoff
 wait too, unless the user picks "Shut down anyway" or Windows forces it. If the
-main process crashes, the OS closes the pipe, so on Linux the sidecar still
-parks. On Windows the crash ends the sidecar as well, with no park, and so does
-a kill (the fallback after 5 min).
+main process crashes, the OS closes the pipe and the sidecar still parks. On
+Windows that takes a detached sidecar: an ordinary child dies with the app. A
+kill (the fallback after 5 min) skips the park there. So does closing the empty
+console window that the dev engine (not the packaged one) opens on Windows.
 
 While a telescope is linked the sites folder holds `telescope-open-<host>`. A
 disconnect or closing park that succeeds removes it. If it is still there when
@@ -116,7 +117,8 @@ typed. Discovery does not cross WSL's NAT, so from WSL type the address.
 The sidecar holds the link (`server/scope.py`). Every motion goes through
 `sweep.Pointer`, Sun-checked at each waypoint. Park first slews to alt 25 toward the up pole (az 0 north, 180 south)
 and then stows. Disconnecting parks first, and a park that fails keeps the
-link. Pointing is read from RA/Dec: in EQ mode the mount's own alt/az is not
+link. A lock file in the sites folder keeps a second engine from linking while
+one left by a crashed app is still parking. Pointing is read from RA/Dec: in EQ mode the mount's own alt/az is not
 trusted. Alpaca cannot open the arm, so the tab says to open it in the
 Seestar app.
 

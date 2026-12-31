@@ -12,8 +12,7 @@ DNS rebinding. That matters because this port will eventually move a telescope.
 
 The sidecar exits when its stdin closes, and parks the scope on the way out. The
 parent holds the other end of the pipe, so if the Electron main process dies the
-sidecar still parks, except on Windows, which ends the sidecar with it
-(terminus-21a). A kill there runs no handler either, so stdin is the shutdown
+sidecar still parks. A kill on Windows runs no handler, so stdin is the shutdown
 path that works on every OS.
 
 Routes (payload shapes: schema.json beside this file):
@@ -118,6 +117,7 @@ class Sidecar(ThreadingHTTPServer):
         self.token = token or secrets.token_hex(32)
         self.scope = scope or scopes.NoScope()
         self.linking = threading.Lock()  # connect, disconnect and park take turns
+        self.claim = None  # while linked: what keeps another engine off the telescope
         self.closing = False
         self.recent = _RecentLog()
         log.addHandler(self.recent)
@@ -400,13 +400,15 @@ class _Handler(BaseHTTPRequestHandler):
         with sv.linking:
             if sv.scope.link != "none":
                 return self._send(409, {"error": "a telescope is already linked; disconnect first"})
-            scope = scopes.AlpacaScope(host)
+            claim, scope = scopes.claim(sv.sites_root), scopes.NoScope()
             try:
+                scope = scopes.AlpacaScope(host)
                 scopes.note_open(sv.sites_root, host)
-            except SeestarError:
+            except BaseException:
                 scope.close()
+                claim.close()
                 raise
-            sv.scope = scope
+            sv.scope, sv.claim = scope, claim
         log.info("scope linked: %s", host)
         self._send(200, sv.snapshot())
 
@@ -450,6 +452,8 @@ class _Handler(BaseHTTPRequestHandler):
                 scopes.note_parked(sv.sites_root, sv.scope.host)
             sv.scope.close()
             sv.scope = scopes.NoScope()
+            if sv.claim:  # nothing was linked: parking and letting go are no-ops
+                sv.claim.close()
         log.info("scope unlinked")
         self._send(200, sv.snapshot())
 

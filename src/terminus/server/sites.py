@@ -31,6 +31,9 @@ import threading
 PHOTO_EXTS = (".jpg", ".jpeg", ".png", ".tif", ".tiff")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 MAX_LOG = 40
+# The app starts this engine with no console on Windows, so a console program it
+# starts would open a window of its own. A build's Hugin tools share the build's.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 log = logging.getLogger("terminus.server")
 
@@ -335,7 +338,10 @@ def kill_tree(proc):
     if os.name == "nt":
         if proc.poll() is None:
             subprocess.run(
-                ["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=30
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=30,
+                creationflags=NO_WINDOW,
             )
     else:
         try:
@@ -457,6 +463,7 @@ class Jobs:
                     text=True,
                     errors="replace",
                     start_new_session=os.name != "nt",
+                    creationflags=NO_WINDOW,
                 )
             except OSError as e:
                 log.exception("build of %s could not start", slug)
