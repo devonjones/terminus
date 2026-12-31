@@ -1,9 +1,5 @@
 // Generated from src/terminus/server/schema.json by npm run gen:api. Do not edit.
 
-/**
- * @minItems 2
- * @maxItems 2
- */
 export type XY = [number, number];
 
 /**
@@ -116,9 +112,6 @@ export interface BuildFrame {
   layer?: string;
   /**
    * [x, y, width, height] on the panorama
-   *
-   * @minItems 4
-   * @maxItems 4
    */
   box?: [number, number, number, number];
 }
