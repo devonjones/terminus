@@ -1459,13 +1459,27 @@ then moves Dec first, the whole error comes down to the equator with it. A route
 the Sun flew at 26° in simulation. So before every leg `point_to` checks the way to the next waypoint
 in every axis order, from the pointing it reads back. That still misses where the leg will *end*, so
 every planned path must also clear the cone by `Pointer.landing_error`, which grows with the highest
-declination on the route: 0.85° at the equator, 3.5° at Dec 80. One slew of the six on the ticket stays
+declination among the places a goto is sent to: 0.85° at the equator, 3.5° at Dec 80. One slew of the six on the ticket stays
 refused for it.
 
 **The start of a slew has no landing error, so do not charge it one** (terminus-48h). With the margin
 taken off the whole path, a tube 30.2° from the Sun is refused every slew, also one straight away from
 it. On a direct slew the margin therefore grows from nothing at the start (`path_min_sep`). With the
 Sun down there is no margin at all: beside a pole it is 180°, which nothing clears.
+
+**Sampling a few shapes is not a bound; the RA/Dec rectangle is** (terminus-48h). A direct slew was
+checked with both axes in proportion and with either one first. With both axes at one speed, the
+shorter ending first, 5 of 71,276 accepted slews came inside the cone in simulation, the worst at 13°.
+Nobody has measured which way the mount moves. Each axis only moves towards its end, so the tube
+stays in the rectangle between start and target: if the Sun is in it, no single goto is sent; if not,
+its edges come nearest.
+
+**A tube just outside the cone does not get free by waiting** (terminus-48h). The mount tracks, so its
+distance from the Sun hardly changes: 31.40° became 31.46° in two hours. With the landing margin some
+parks from there had no route and the arm stayed open. `Pointer._turn_away` first steps away to 5°
+beyond the cone, each step ending further from the Sun for every possible landing, then plans again.
+The steps are along the mount's own axes: a level step in azimuth moves both, and its RA/Dec rectangle
+can dip towards the Sun.
 
 ---
 

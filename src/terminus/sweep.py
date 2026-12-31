@@ -15,6 +15,7 @@ across the Sun between two safe positions.
 """
 
 import datetime
+import itertools
 import json
 import logging
 import math
@@ -627,7 +628,7 @@ class Pointer:
     def plan_route(self, rd0, rd1):
         """A route that never approaches the Sun. None if there is none.
 
-        Plan every shape, discard the ones that come inside the cone or dip
+        Plan every shape, discard the ones that come too near the Sun or dip
         under the mount's floor (route_min_alt), take the
         shortest of what is left — rather than requiring that ALL shapes be safe,
         which is a test no route has to pass once we are the one driving.
@@ -683,8 +684,15 @@ class Pointer:
         ]
 
     def path_min_sep(self, rd0, rd1, margin=None):
-        """Smallest Sun separation (deg) a goto from rd0 to rd1 can bring, over every
-        plausible RA/Dec path. Sun position is recomputed now, at call time.
+        """Smallest Sun separation (deg) a goto from rd0 to rd1 can bring, whatever
+        speeds the two axes run at. Sun position is recomputed now, at call time.
+
+        Each axis only moves towards its end, so the tube stays inside the RA/Dec
+        rectangle between rd0 and rd1. Its edges are the two ways that move one
+        axis at a time. The Sun is either inside it, and some way passes over the
+        Sun, or the edges come nearest. Sampling a few ways through the middle is
+        not enough: both axes at one speed, the shorter ending first, passed 13 deg
+        from a Sun that the diagonal cleared (simulated 2026-12-31).
 
         `margin`, by default the `landing_error` of rd1, is taken off because the
         goto may land that far away. It grows from nothing at rd0, where the mount
@@ -696,10 +704,16 @@ class Pointer:
             return 180.0  # Sun is set; no path can approach it
         if margin is None:
             margin = self.landing_error([rd1])
+        sun_ra, sun_dec = self.sky.altaz_to_radec(saz, salt)
+        dra, to_sun = wrap_ra(rd1[0] - rd0[0]), wrap_ra(sun_ra - rd0[0])
+        if min(0.0, dra) <= to_sun <= max(0.0, dra) and (
+            min(rd0[1], rd1[1]) <= sun_dec <= max(rd0[1], rd1[1])
+        ):
+            return 0.0
         return min(
             ang_sep(*p, saz, salt) - margin * min(1.0, i / PATH_SAMPLES)
-            for corner in ([], [(rd1[0], rd0[1])], [(rd0[0], rd1[1])])
-            for i, p in enumerate(self._route_altaz(rd0, [*corner, rd1], PATH_SAMPLES))
+            for corner in ((rd1[0], rd0[1]), (rd0[0], rd1[1]))
+            for i, p in enumerate(self._route_altaz(rd0, [corner, rd1], PATH_SAMPLES))
         )
 
     def _moving(self):
@@ -861,8 +875,96 @@ class Pointer:
                 raise PointingUnreadable("lost the pointing during the escape; refusing to slew")
         self._sun_check(*self.sky.radec_to_altaz(*cur))
         az, alt = self.avoid_pole(az, alt)
-        target = self.sky.altaz_to_radec(az, alt)
+        if not self._slew(cur, az, alt) and not (
+            self._turn_away(az, alt) and self._slew(self._read_pointing(), az, alt)
+        ):
+            target = self.sky.altaz_to_radec(az, alt)
+            direct = self.path_min_sep(self._read_pointing(), target, margin=0.0)
+            raise SunGuard(
+                f"no Sun-safe path to ({az:.0f},{alt:.0f}) "
+                f"(a direct slew could pass {direct:.1f} deg from the Sun and needs "
+                f"{self.cone + self.landing_error([target]):.1f}). " + self._what_was_tried()
+            )
+        rd = self.sc.equ_coord()
+        return self.sky.radec_to_altaz(*rd) if rd else (az, alt)
 
+    def _read_pointing(self):
+        rd = self.sc.equ_coord()
+        if rd is None:
+            raise PointingUnreadable("lost the pointing; refusing to slew")
+        return rd
+
+    # Enough 5 deg steps to clear ESCAPE_MARGIN_DEG even from right above the Sun,
+    # where a turn gains little at first.
+    TURN_AWAY_STEPS = 12
+
+    def _turn_away(self, az, alt):
+        """Step away from the Sun when the way to (az, alt) is blocked because the
+        tube is just outside the cone. True once it has ESCAPE_MARGIN_DEG more than
+        the cone, so that a route can be planned again.
+
+        Every landing of a step must end further from the Sun than the tube is now
+        and keep outside the cone on the way; else it stops where it is.
+        """
+        clear = self.cone + self.ESCAPE_MARGIN_DEG
+        target = self.sky.altaz_to_radec(az, alt)
+        if ang_sep(az, alt, *self.sky.sun()) < self.cone + self.landing_error([target]):
+            return False  # the target itself is the trouble
+        for taken in range(self.TURN_AWAY_STEPS + 1):
+            cur = self._read_pointing()
+            here = self.sky.radec_to_altaz(*cur)
+            sep = ang_sep(*here, *self.sky.sun())
+            if sep >= clear:
+                return taken > 0  # never near the cone: turning away is not the answer
+            if taken == self.TURN_AWAY_STEPS:
+                break
+            away = self._step_away(cur, sep)
+            if away is None:
+                break
+            log.info("turning away from the Sun, %.1f deg off", sep)
+            self._goto_wait(*away, 0.3)
+        return False
+
+    def _step_away(self, cur, sep):
+        """Where to go one `slew_step` from `cur` along one axis or both to end furthest from
+        the Sun, or None if no way there keeps outside the cone and surely ends further
+        than `sep`."""
+        step = max(1.0, float(self.slew_step))
+        found = []
+        for dra, ddec in itertools.product((0.0, step, -step), repeat=2):
+            dec = cur[1] + ddec
+            if abs(dec) > MAX_VIA_DEC:
+                continue
+            rd = (cur[0] + dra / math.cos(math.radians(dec)) / 15.0) % 24.0, dec
+            alt = self.sky.radec_to_altaz(*rd)[1]
+            if not self.MIN_ALT_DEG <= alt <= 85.0:
+                continue
+            way, end = self._worst_landing(cur, rd)
+            if way >= self.cone and end > sep:
+                # Below the escape floor the driver may refuse the goto: only if nothing else.
+                found.append((alt >= (self.ESCAPE_TURN_FLOOR_DEG or self.MIN_ALT_DEG), end, rd))
+        return max(found)[2] if found else None
+
+    def _worst_landing(self, rd0, rd1):
+        """For a short goto, over landings ARRIVE_DEG off all round rd1: the nearest it
+        can pass the Sun on the way, and the nearest it can end."""
+        sun = self.sky.sun()
+        off = np.radians(np.arange(0, 360, 30))
+        ra = (rd1[0] + ARRIVE_DEG * np.sin(off) / math.cos(math.radians(rd1[1])) / 15.0) % 24.0
+        dec = rd1[1] + ARRIVE_DEG * np.cos(off)
+        # Out by one edge of the rectangle to each landing and back by the other: one path,
+        # so one astropy call.
+        edges = [
+            p for r, d in zip(ra, dec, strict=True) for p in ((r, rd0[1]), (r, d), (rd0[0], d), rd0)
+        ]
+        way = min(ang_sep(*p, *sun) for p in self._route_altaz(rd0, edges, 5))
+        az, alt = self.sky.radec_to_altaz(ra, dec)
+        return way, min(ang_sep(*p, *sun) for p in zip(az, alt, strict=True))
+
+    def _slew(self, cur, az, alt):
+        """Drive to (az, alt) by the first Sun-safe way there is. False, with nothing
+        commanded, if there is none."""
+        target = self.sky.altaz_to_radec(az, alt)
         if self.path_min_sep(cur, target) >= self.cone:
             # Every shape is clear, so it does not matter which one the mount
             # picks. One goto is the fastest thing available and it is safe
@@ -935,22 +1037,16 @@ class Pointer:
                     )
                 self._sun_check(*self.sky.radec_to_altaz(*landed))
                 target = self.sky.altaz_to_radec(az, alt)
-                sep = self.path_min_sep(landed, target)
-                if sep < self.cone:
+                if self.path_min_sep(landed, target) < self.cone:
+                    sep = self.path_min_sep(landed, target, margin=0.0)
                     raise SunGuard(
                         f"waypoint reached but the Sun has moved: second leg to "
-                        f"({az:.0f},{alt:.0f}) now clears by only {sep:.1f} deg"
+                        f"({az:.0f},{alt:.0f}) could now pass {sep:.1f} deg from it"
                     )
                 self._goto_wait(*target, SETTLE)
             else:
-                raise SunGuard(
-                    f"no Sun-safe path to ({az:.0f},{alt:.0f}) "
-                    f"(a direct slew passes {self.path_min_sep(cur, target, margin=0.0):.1f} "
-                    f"deg from it and needs {self.cone + self.landing_error([target]):.1f}). "
-                    + self._what_was_tried()
-                )
-        rd = self.sc.equ_coord()
-        return self.sky.radec_to_altaz(*rd) if rd else (az, alt)
+                return False
+        return True
 
     def _what_was_tried(self):
         saz, salt = self.sky.sun()
@@ -975,6 +1071,20 @@ class Pointer:
         already models, and refused if it passes the Sun."""
         if is_stowed(self.sc.equ_coord()):
             return
+        try:
+            self._park()
+        except (SunGuard, PointingError, SeestarError) as e:
+            if self.sky.sun()[1] < SUN_SAFE_ALT:
+                raise
+            raise type(e)(f"{e} {self.LEFT_OPEN}") from e
+
+    LEFT_OPEN = (
+        "The telescope is still open. Cover it, or turn it away from the Sun by hand. Do not "
+        "park it from another app while it is uncovered in daylight: that may swing it past "
+        "the Sun. Once it is covered, or after sunset, park it."
+    )
+
+    def _park(self):
         north = self.sky.loc.lat.deg >= 0
         self.point_to(0.0 if north else 180.0, self.PARK_VIA_ALT)
         if self.dry:
@@ -984,10 +1094,7 @@ class Pointer:
             raise PointingUnreadable("cannot read the pointing before the stow; not parking")
         sep = self.path_min_sep(here, (here[0], -90.0), margin=0.0)  # not a goto
         if sep < self.cone:
-            raise SunGuard(
-                f"the stow would pass {sep:.1f} deg from the Sun; not parking. "
-                "Cover the aperture, or park later."
-            )
+            raise SunGuard(f"the stow would pass {sep:.1f} deg from the Sun; not parking.")
         self.sc.park()
         deadline = time.time() + self.PARK_TIMEOUT_S
         while True:

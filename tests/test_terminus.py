@@ -2672,7 +2672,8 @@ def test_the_feasibility_check_tests_the_same_azimuth_point_to_will_slew_to():
 
     # avoid_pole itself converts candidates while searching, so the raw azimuth
     # legitimately appears. What matters is the LAST conversion — the one whose
-    # RA/Dec the path check actually uses.
+    # RA/Dec the path check actually uses. It converts the Sun as well, at az 123.
+    seen = [az for az in seen if az != 123.0]
     assert seen[-1] == round(nudged_az, 4), (
         f"predicate's path target was az {seen[-1]} but point_to would slew to "
         f"{nudged_az:.4f} — the check and the slew disagree about the path"
