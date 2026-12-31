@@ -429,6 +429,10 @@ describe("lifecycle", () => {
       h.app.emit("will-quit", { preventDefault: vi.fn() });
       await new Promise((r) => setTimeout(r));
       expect(h.showMessageBox).not.toHaveBeenCalled(); // the park may yet succeed
+      const during = { preventDefault: vi.fn() };
+      h.app.emit("will-quit", during);
+      expect(during.preventDefault).toHaveBeenCalled();
+      expect(h.stopSidecar).toHaveBeenCalledOnce();
       parked();
       await asked();
       expect(h.showMessageBox).toHaveBeenCalledWith(
