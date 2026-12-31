@@ -956,7 +956,8 @@ def test_shutdown_parks_first_and_every_step_survives_a_failure(failing):
         return run
 
     server = types.SimpleNamespace(
-        linking=threading.Lock(),
+        # Taken before the park and never given back: there is no release() to call.
+        linking=types.SimpleNamespace(acquire=lambda: calls.append(("lock", server.closing))),
         scope=types.SimpleNamespace(link="none", park=step("park"), close=step("unlink")),
         jobs=types.SimpleNamespace(stop=step("stop")),
         server_close=step("close"),
@@ -966,8 +967,17 @@ def test_shutdown_parks_first_and_every_step_survives_a_failure(failing):
             server_module._shutdown(server)
     else:
         server_module._shutdown(server)
-    assert calls == ["park", "unlink", "stop", "close"]
-    assert server.linking.locked(), "a slew queued behind the park must never reach the scope"
+    assert calls == [("lock", True), "park", "unlink", "stop", "close"]
+
+
+def test_a_slew_that_waited_its_turn_is_refused_once_the_app_is_closing(serve):
+    s = serve()
+    moved = []
+    s.scope = types.SimpleNamespace(point=lambda *a: moved.append(a))
+    s.closing = True
+    status, answer = call(s, "POST", "/scope/point", {"az": 90, "alt": 40})
+    assert status >= 400 and "closing" in answer["error"]
+    assert moved == []
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")

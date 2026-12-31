@@ -118,6 +118,7 @@ class Sidecar(ThreadingHTTPServer):
         self.token = token or secrets.token_hex(32)
         self.scope = scope or scopes.NoScope()
         self.linking = threading.Lock()  # connect, disconnect and park take turns
+        self.closing = False
         self.recent = _RecentLog()
         log.addHandler(self.recent)
         self.state = {
@@ -414,6 +415,8 @@ class _Handler(BaseHTTPRequestHandler):
         if not ok or not (0 <= az < 360 and -5 <= alt <= 90):
             return self._send(400, {"error": "az must be 0-360 and alt -5 to 90 degrees"})
         with self.server.linking:
+            if self.server.closing:  # a slew that waited its turn must not delay the park
+                raise SeestarError("terminus is closing")
             self.server.scope.point(float(az), float(alt))
         self._send(200, self.server.scope.status())
 
@@ -597,6 +600,7 @@ def _read(path):
 def _shutdown(server):
     """Park first: the telescope outranks a half-done build. Each later step
     still runs if the one before it fails."""
+    server.closing = True
     try:
         # After any park or disconnect already under way: never two at once. Never
         # released: a request still waiting for the scope must not reopen the arm.
