@@ -89,8 +89,7 @@ re-projected in JavaScript. Rough spin rotates the photo and its lines
 together. For now the angle lives only in the sidecar's memory (`state.spin`)
 and resets when a site is opened; export (terminus-71.7) will keep it.
 
-**Hugin will ship with the app** (terminus-71.6, which also owes Hugin's GPL
-notices and source offer). A packaged build will pass `--hugin
+**Hugin ships with the app.** A packaged build passes `--hugin
 <resources>/hugin/bin`, and the engine runs every Hugin tool from there
 (`mosaic.HUGIN_BIN`), never from PATH. In dev, main passes `app/vendor/hugin/bin`
 if it exists, and otherwise the sidecar falls back to PATH.
@@ -126,8 +125,29 @@ npm run e2e              # launches Electron; needs a display (CI uses xvfb-run)
 add CPU torch by hand in `%LOCALAPPDATA%\terminus\src`:
 `.venv\Scripts\python -m pip install torch torchvision --index-url
 https://download.pytorch.org/whl/cpu` and then `... pip install transformers`.
-Whether a release ships torch and the (non-commercial) SegFormer weights is
-terminus-71.6.
+The installer ships neither torch nor the model (see below).
+
+## Windows installer
+
+`.github/workflows/windows-app.yml` builds it on `windows-latest`, because
+nothing here cross-compiles. Run it by hand, or let a PR that touches the
+packaging run it. It uploads a workflow artifact and publishes nothing.
+
+1. `packaging/engine.spec`: PyInstaller freezes `terminus.server` into
+   `resources\engine`. Freeze without the dev group (`uv sync --no-dev --group
+package`): with pytest installed, astropy's plotting module stops the build.
+2. `packaging/hugin_windows.py`: fetches the pinned, hash-checked Hugin and keeps
+   the six tools, the DLLs they load, Microsoft's runtime and cpfind's cloud model.
+3. `npm run dist:win`: electron-builder makes a per-user NSIS installer.
+4. `packaging/smoke_installer.ps1`: installs it, builds a site from synthetic
+   photos (`smoke_build.py`), and opens and closes the window.
+
+- **Hugin, libpano13 and Exiv2 are GPL.** The workflow puts their source in
+  `gpl-sources/`. Wherever the installer is offered, offer that folder beside it.
+- **No SegFormer.** NVIDIA licenses the weights for research and evaluation only,
+  so the installer neither ships nor downloads them, and `engine.spec` excludes
+  torch. The app reads sky by colour, and the Horizon tab says so.
+- **Unsigned.** SmartScreen warns on first run: "More info", then "Run anyway".
 
 ## Dev mode
 

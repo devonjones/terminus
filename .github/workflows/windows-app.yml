@@ -1,0 +1,57 @@
+name: Windows app
+
+# Builds the installer and tries it. Publishes nothing: the result is a workflow artifact.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/windows-app.yml
+      - packaging/**
+      - app/main/**
+      - app/electron-builder.yml
+      - app/package-lock.json
+      - pyproject.toml
+      - uv.lock
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      # No dev group: with pytest installed, astropy's plotting module skips itself
+      # mid-import and PyInstaller stops.
+      - name: Install
+        run: |
+          uv sync --no-dev --group package
+          npm ci --prefix app
+      - name: Freeze the engine
+        run: uv run --no-sync pyinstaller --noconfirm packaging/engine.spec
+      - name: Fetch Hugin and its source
+        run: uv run --no-sync python packaging/hugin_windows.py app/vendor/hugin app/release/gpl-sources
+      - name: Build the installer
+        working-directory: app
+        run: npm run dist:win
+      - name: Install it, build a site, open and close the app
+        run: packaging/smoke_installer.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: terminus-windows
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            app/release/*-setup.exe
+            app/release/gpl-sources/
+            app/release/smoke/

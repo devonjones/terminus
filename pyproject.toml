@@ -35,6 +35,8 @@ dev = [
     "ruff>=0.6",
     "jsonschema>=4.26.0",
 ]
+# Freezes the engine for the desktop app (packaging/engine.spec).
+package = ["pyinstaller>=6.22"]
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]

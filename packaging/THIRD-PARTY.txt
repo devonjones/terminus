@@ -1,0 +1,27 @@
+terminus for Windows: third-party software
+==========================================
+
+terminus itself is Apache-2.0 (LICENSE.txt). It ships with these programs, each
+under its own licence.
+
+Hugin 2025.0.1 (resources\hugin)
+    Unmodified command line tools from the Hugin project, https://hugin.sourceforge.io,
+    run by terminus as separate programs. GNU General Public License, version 2
+    or later: see resources\hugin\GPLv2.txt. The folder also holds the libraries
+    they use, including two more under the GPL: libpano13 2.9.23 and Exiv2 0.28.5.
+
+    SOURCE CODE: the source of Hugin, libpano13 and Exiv2 is in the gpl-sources
+    folder offered next to this installer, wherever you downloaded it.
+
+Python and its packages (resources\engine)
+    CPython (PSF licence), NumPy, SciPy, Astropy, PyERFA, PyYAML, Pillow and
+    cryptography, frozen with PyInstaller (GPL, with an exception for the programs
+    it builds). Each package's licence is in its .dist-info folder under
+    resources\engine\_internal.
+
+Electron and Chromium
+    LICENSE.electron.txt and LICENSES.chromium.html, in the program's own folder.
+
+NOT included: the SegFormer model that `terminus skymask --backend segment` can
+download. NVIDIA licenses it for research and evaluation only, so this program
+neither ships nor downloads it, and reads the sky by colour instead.

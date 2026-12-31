@@ -45,7 +45,7 @@ class MosaicError(RuntimeError):
 
 
 # Where the Hugin tools live. None means PATH, which suits the CLI on a machine
-# where someone installed Hugin. The desktop app will ship its own Hugin and set
+# where someone installed Hugin. The desktop app ships its own Hugin and sets
 # this, so it never depends on what the user's machine has.
 HUGIN_BIN = None
 

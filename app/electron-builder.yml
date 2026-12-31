@@ -1,0 +1,20 @@
+# The Windows installer. `npm run dist:win`, after packaging/engine.spec and
+# packaging/hugin_windows.py have made the two folders copied below.
+appId: io.github.devonjones.terminus
+productName: terminus
+directories:
+  output: release
+files:
+  - dist/**
+  - "!dist/**/*.map"
+  - package.json
+extraResources:
+  - { from: ../dist/terminus-engine, to: engine }
+  - { from: vendor/hugin, to: hugin }
+  - { from: ../LICENSE, to: LICENSE.txt }
+  - { from: ../packaging/THIRD-PARTY.txt, to: THIRD-PARTY.txt }
+win:
+  target: [{ target: nsis, arch: [x64] }]
+nsis:
+  artifactName: terminus-${version}-windows-x64-setup.${ext}
+publish: null

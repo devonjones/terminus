@@ -18,8 +18,7 @@ import os
 import sys
 import time
 
-from . import polar
-from .__init__ import __version__
+from . import __version__, polar
 from .client import Seestar, SeestarError
 from .config import ConfigError, load_config
 from .export import (
