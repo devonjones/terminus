@@ -7,7 +7,8 @@ ships or commits it.
 
 In EQ mode the mount reports reliable RA/Dec but NOT reliable alt/az
 (scope_get_horiz_coord is decoupled from true pointing), so terminus points by
-converting az/alt -> RA/Dec and issuing scope_goto. Scenery-mode video comes
+converting az/alt -> RA/Dec and issuing scope_goto. The mount speaks JNow and the
+rest of terminus ICRS, so this converts at the boundary. Scenery-mode video comes
 over RTSP, which ffmpeg reads; the 4700/4800 raw preview is not used.
 """
 
@@ -20,7 +21,10 @@ import subprocess
 import tempfile
 import time
 
+import astropy.units as u
 import numpy as np
+from astropy.coordinates import TETE, SkyCoord
+from astropy.time import Time
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes, serialization
@@ -35,6 +39,18 @@ RTSP_PORT = 4554
 
 class SeestarError(RuntimeError):
     pass
+
+
+def icrs_to_jnow(ra_h, dec_d, when=None):
+    c = SkyCoord(ra=ra_h * u.hourangle, dec=dec_d * u.deg).transform_to(
+        TETE(obstime=when or Time.now())
+    )
+    return c.ra.hourangle, c.dec.deg
+
+
+def jnow_to_icrs(ra_h, dec_d, when=None):
+    c = SkyCoord(TETE(ra=ra_h * u.hourangle, dec=dec_d * u.deg, obstime=when or Time.now())).icrs
+    return c.ra.hourangle, c.dec.deg
 
 
 def verify_params(key, challenge):
@@ -189,9 +205,9 @@ class Seestar:
 
     # ---- mount -----------------------------------------------------------
     def equ_coord(self):
-        """(ra_hours, dec_deg) or None."""
+        """(ra_hours, dec_deg) in ICRS, or None."""
         r = self.call("scope_get_equ_coord").get("result")
-        return (r["ra"], r["dec"]) if isinstance(r, dict) and "ra" in r else None
+        return jnow_to_icrs(r["ra"], r["dec"]) if isinstance(r, dict) and "ra" in r else None
 
     def is_eq_mode(self):
         r = self.call("get_device_state", {"keys": ["mount"]}).get("result", {})
@@ -211,7 +227,7 @@ class Seestar:
         return (ll[0], ll[1]) if ll else None
 
     def goto(self, ra_hours, dec_deg):
-        return self.call("scope_goto", [ra_hours, dec_deg])
+        return self.call("scope_goto", list(icrs_to_jnow(ra_hours, dec_deg)))
 
     def park(self):
         return self.call("scope_park")

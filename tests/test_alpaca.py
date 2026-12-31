@@ -89,6 +89,25 @@ def scope(monkeypatch):
     srv.shutdown()
 
 
+def test_the_native_link_speaks_jnow_and_answers_in_icrs():
+    from terminus.client import Seestar
+
+    sc = Seestar.__new__(Seestar)
+    sent = []
+
+    def call(method, params=None):
+        sent.append((method, params))
+        return {"result": {"ra": 3.0, "dec": 4.0}}
+
+    sc.call = call
+    assert np.allclose(sc.equ_coord(), jnow_to_icrs(3.0, 4.0), atol=1e-4)
+    sc.goto(5.0, 20.0)
+    method, params = sent[-1]
+    assert method == "scope_goto"
+    assert np.allclose(params, icrs_to_jnow(5.0, 20.0), atol=1e-4)
+    json.dumps(params)  # it goes over the wire as JSON
+
+
 def test_jnow_round_trips_and_differs_from_icrs_by_precession():
     ra, dec = icrs_to_jnow(3.0, 4.0)
     back = jnow_to_icrs(ra, dec)
