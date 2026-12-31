@@ -49,6 +49,7 @@ FIRMWARE_SUN_MARGIN = 10.0
 MAX_TARGET_DEC = 88.5  # never command a goto nearer a pole than this
 MAX_VIA_DEC = 80.0  # a waypoint nearer a pole than this is unreachable: RA is
 #                     singular there and the mount cannot converge
+DETOUR_STEP_DEG = 10.0  # spacing of the places a detour may step aside to
 
 
 class SunGuard(Exception):
@@ -528,9 +529,19 @@ class Pointer:
         """
         ra0, dec0 = rd0
         ra1, dec1 = rd1
+        out = []
+        for label, ra_steps in self._ra_ways(ra0, ra1):
+            out.append((f"dec_first/{label}", [(ra0 % 24.0, dec1)] + [(r, dec1) for r in ra_steps]))
+            out.append(
+                (f"ra_first/{label}", [(r, dec0) for r in ra_steps] + [(ra_steps[-1], dec1)])
+            )
+        return out
+
+    def _ra_ways(self, ra0, ra1):
+        """The RA stops from ra0 to ra1, as ("short", stops) and ("long", stops)."""
         short = wrap_ra(ra1 - ra0)
         long_way = short - 24.0 if short > 0 else short + 24.0
-        out = []
+        ways = []
         for label, dra in (("short", short), ("long", long_way)):
             n = max(1, int(math.ceil(abs(dra) / self.MAX_RA_LEG_H)))
             # Wrapped, because these are COMMANDED to the mount. RA -3.795 is not
@@ -539,12 +550,38 @@ class Pointer:
             # columns later. Safe to wrap only because the legs are split — a
             # step under MAX_RA_LEG_H has an unambiguous shortest direction, so
             # wrapping cannot turn a deliberate long way back into the short one.
-            ra_steps = [(ra0 + dra * (i + 1) / n) % 24.0 for i in range(n)]
-            out.append((f"dec_first/{label}", [(ra0 % 24.0, dec1)] + [(r, dec1) for r in ra_steps]))
-            out.append(
-                (f"ra_first/{label}", [(r, dec0) for r in ra_steps] + [(ra_steps[-1], dec1)])
-            )
+            ways.append((label, [(ra0 + dra * (i + 1) / n) % 24.0 for i in range(n)]))
+        return ways
+
+    def detours(self, rd0, rd1):
+        """Routes that first step ASIDE on one axis, for when every route in
+        `routes` is blocked: through a declination, or a right ascension, that is
+        neither the start's nor the target's. Single-axis legs, as in `routes`."""
+        ra0, dec0 = rd0
+        ra1, dec1 = rd1
+        out = []
+        for dec in np.arange(-MAX_VIA_DEC, MAX_VIA_DEC + 1.0, DETOUR_STEP_DEG).tolist():
+            for label, ras in self._ra_ways(ra0, ra1):
+                wps = [(ra0 % 24.0, dec), *((r, dec) for r in ras), (ras[-1], dec1)]
+                out.append((f"via_dec{dec:+.0f}/{label}", wps))
+        for ra in np.arange(0.0, 24.0, DETOUR_STEP_DEG / 15.0).tolist():
+            for label0, there in self._ra_ways(ra0, ra):
+                for label1, onward in self._ra_ways(ra, ra1):
+                    wps = [*((r, dec0) for r in there), (ra, dec1), *((r, dec1) for r in onward)]
+                    out.append((f"via_ra{ra:.1f}h/{label0}/{label1}", wps))
         return out
+
+    def _route_altaz(self, rd0, waypoints, samples):
+        """(az, alt) along a route, converted in one call: astropy costs about the
+        same for one point as for hundreds, and a plan checks many routes."""
+        ras, decs, a = [], [], rd0
+        t = np.arange(samples + 1) / samples
+        for b in waypoints:
+            ras.append(a[0] + wrap_ra(b[0] - a[0]) * t)
+            decs.append(a[1] + (b[1] - a[1]) * t)
+            a = b
+        az, alt = self.sky.radec_to_altaz(np.concatenate(ras) % 24.0, np.concatenate(decs))
+        return zip(az.tolist(), alt.tolist(), strict=True)
 
     def route_min_sep(self, rd0, waypoints, samples=PATH_SAMPLES):
         """Smallest Sun separation along an explicit route. Sun read at call time.
@@ -564,36 +601,17 @@ class Pointer:
         saz, salt = self.sky.sun()
         if salt < SUN_SAFE_ALT:
             return 180.0
-        worst = 180.0
-        a = rd0
-        for b in waypoints:
-            dra = wrap_ra(b[0] - a[0])
-            for i in range(samples + 1):
-                t = i / samples
-                ra = a[0] + dra * t
-                dec = a[1] + (b[1] - a[1]) * t
-                az, alt = self.sky.radec_to_altaz(ra % 24.0, dec)
-                worst = min(worst, ang_sep(az, alt, saz, salt))
-            a = b
-        return worst
+        return min(ang_sep(*p, saz, salt) for p in self._route_altaz(rd0, waypoints, samples))
 
     def route_min_alt(self, rd0, waypoints, samples=PATH_SAMPLES):
         """Lowest altitude along a route, sampled as `route_min_sep` samples it.
         A route under the mount's floor is one the mount refuses (Alpaca:
         "below horizon"), so it is no route at all."""
-        lowest, a = 90.0, rd0
-        for b in waypoints:
-            dra = wrap_ra(b[0] - a[0])
-            for i in range(samples + 1):
-                t = i / samples
-                ra, dec = a[0] + dra * t, a[1] + (b[1] - a[1]) * t
-                lowest = min(lowest, self.sky.radec_to_altaz(ra % 24.0, dec)[1])
-            a = b
-        return lowest
+        return min(alt for _az, alt in self._route_altaz(rd0, waypoints, samples))
 
     @staticmethod
     def route_cost(rd0, waypoints):
-        """Total axis travel in degrees. Cheapest safe route wins.
+        """Total axis travel in degrees.
 
         Sum of both axes rather than the max: the legs are deliberately
         single-axis, so the mount really does drive them one after another and
@@ -607,12 +625,16 @@ class Pointer:
         return cost
 
     def plan_route(self, rd0, rd1):
-        """Cheapest route that never approaches the Sun. None if there is none.
+        """A route that never approaches the Sun. None if there is none.
 
         Plan every shape, discard the ones that come inside the cone or dip
         under the mount's floor (route_min_alt), take the
         shortest of what is left — rather than requiring that ALL shapes be safe,
         which is a test no route has to pass once we are the one driving.
+
+        If none is left, try the detours. They must clear the cone by their
+        `landing_error` as well. The widest berth wins and cost only breaks ties:
+        the mount has refused gotos that were outside our cone (FIRMWARE_SUN_MARGIN).
         """
         candidates = list(self.routes(rd0, rd1))
         # The below-horizon corridor, in both directions. It is usually the
@@ -625,16 +647,39 @@ class Pointer:
             wps = self.corridor_route(az0, alt0, az1, alt1, clockwise)
             if wps:
                 candidates.append((f"corridor/{'cw' if clockwise else 'ccw'}", wps))
-        safe = [
-            (self.route_cost(rd0, wps), name, wps)
+        if safe := self._safe_routes(rd0, candidates):
+            _sep, cost, name, wps = min(safe, key=lambda t: t[1])
+        elif safe := self._safe_routes(rd0, self.detours(rd0, rd1), self.landing_error):
+            _sep, cost, name, wps = min(safe, key=lambda t: (-round(t[0]), t[1]))
+        else:
+            return None
+        return name, wps, cost
+
+    @staticmethod
+    def landing_error(waypoints):
+        """How far off its plan a route of single-axis legs can be flown, in degrees.
+
+        A goto lands anywhere within ARRIVE_DEG. At Dec D that is up to
+        asin(sin(ARRIVE_DEG) / cos(D)) of RA, which the mount may carry down to
+        the equator by moving Dec first, or pick up there by moving RA first; the
+        Dec error adds to it. So a waypoint at Dec 80 needs 3.5 deg, and one at
+        Dec 87, 11.6. With the pole itself in reach any RA is possible: 180.
+        """
+        highest = max(abs(dec) for _ra, dec in waypoints)
+        off_ra = math.sin(math.radians(ARRIVE_DEG)) / math.cos(math.radians(highest))
+        if off_ra >= 1.0:
+            return 180.0
+        return math.hypot(ARRIVE_DEG, math.degrees(math.asin(off_ra)))
+
+    def _safe_routes(self, rd0, candidates, margin=lambda waypoints: 0.0):
+        """The candidates that keep outside the cone, by `margin(waypoints)`, and
+        above the mount's floor, as (closest approach to the Sun, cost, name, waypoints)."""
+        return [
+            (sep, self.route_cost(rd0, wps), name, wps)
             for name, wps in candidates
-            if self.route_min_sep(rd0, wps) >= self.cone
+            if (sep := self.route_min_sep(rd0, wps)) >= self.cone + margin(wps)
             and self.route_min_alt(rd0, wps) >= self.MIN_ALT_DEG - ROUTE_FLOOR_SLACK_DEG
         ]
-        if not safe:
-            return None
-        cost, name, wps = min(safe, key=lambda t: t[0])
-        return name, wps, cost
 
     def path_min_sep(self, rd0, rd1):
         """Smallest Sun separation (deg) over every plausible RA/Dec path from
@@ -831,8 +876,7 @@ class Pointer:
             # Some shape is unsafe, which used to end the attempt. It no longer
             # has to: the reason the old code had to assume the worst shape is
             # that it handed the mount one goto and had no say in the route. Here
-            # we DRIVE the route, and every leg changes one axis only — which the
-            # mount can perform in exactly one way.
+            # we DRIVE the route, and every leg changes one axis only.
             name, waypoints, _cost = plan
             log_name = name  # kept for the failure message below
             for i, wp in enumerate(waypoints):
@@ -844,11 +888,15 @@ class Pointer:
                 if here is None:
                     raise PointingUnreadable("lost the pointing mid-route; refusing to continue")
                 self._sun_check(*self.sky.radec_to_altaz(*here))
-                if self.route_min_sep(here, waypoints[i:]) < self.cone:
+                # From where it landed the leg to `wp` moves BOTH axes, so the mount
+                # may take them together or either one first. Near a pole that
+                # matters: 0.55 deg off at Dec 87 is 11 deg of RA.
+                corners = ([], [(wp[0], here[1])], [(here[0], wp[1])])
+                if min(self.route_min_sep(here, c + waypoints[i:]) for c in corners) < self.cone:
                     raise SunGuard(
                         f"the {log_name} route stopped being safe partway "
                         f"(leg {i + 1} of {len(waypoints)}); the Sun has moved or the "
-                        "mount did not arrive. Nothing further was commanded."
+                        "mount landed off its waypoint. Nothing further was commanded."
                     )
                 self._goto_wait(*wp, SETTLE if i == len(waypoints) - 1 else 0.3)
         else:
@@ -902,10 +950,21 @@ class Pointer:
             else:
                 raise SunGuard(
                     f"no Sun-safe path to ({az:.0f},{alt:.0f}) "
-                    f"(direct min sep {self.path_min_sep(cur, target):.1f} deg)"
+                    f"(direct min sep {self.path_min_sep(cur, target):.1f} deg). "
+                    + self._what_was_tried()
                 )
         rd = self.sc.equ_coord()
         return self.sky.radec_to_altaz(*rd) if rd else (az, alt)
+
+    def _what_was_tried(self):
+        saz, salt = self.sky.sun()
+        tried = f"The Sun is at ({saz:.0f},{salt:.0f}); going round and over it were tried, and "
+        if self.corridor_alt() is not None:
+            return tried + "so was going under it"
+        return tried + (
+            f"going under it needs altitude {-self.safe_depth():.1f}, below this mount's "
+            f"floor of {self.MIN_ALT_DEG:.1f}"
+        )
 
     PARK_VIA_ALT = 25.0
     PARK_TIMEOUT_S = 90

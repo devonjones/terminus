@@ -1447,6 +1447,21 @@ Report the strategy that failed, not just the refusal. "No Sun-safe path" gave n
 route shape existed; "over-the-top routing needs the Sun below about 50°, it is at 57" is a
 decision the operator can act on.
 
+**Mostly closed in simulation 2026-12-31 (terminus-54), not yet flown.** Routes driven one axis at a
+time had already opened most of these slews. Most of the rest needed a third leg: step aside in
+declination or in RA, travel, then come in (`Pointer.detours`). Over 536 plans (268 random daylight
+slews that needed a route, each with a floor of −5° and of 0°) the old planner refused 25 and the new
+one 5, with the same 30° cone. They had been route shapes nobody had offered, not a cone too wide.
+
+**A route is flown from where the mount landed, not from its waypoint.** A goto counts as arrived 0.6°
+off (`ARRIVE_DEG`), and near a pole that is many degrees of RA: 0.55° at Dec 87 is 11°. If the mount
+then moves Dec first, the whole error comes down to the equator with it. A route planned at 33° from
+the Sun flew at 26° in simulation. So before every leg `point_to` checks the way to the next waypoint
+in every axis order, from the pointing it reads back. That still misses where the leg will *end*, so a
+detour must also clear the cone by `Pointer.landing_error`, which grows with the highest declination
+on the route: 0.85° at the equator, 3.5° at Dec 80. One slew of the six on the ticket stays refused for
+it. Ordinary routes and direct slews do not have that margin (terminus-48h).
+
 ---
 
 ## Code, tests and the repo

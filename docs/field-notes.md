@@ -119,5 +119,6 @@ imaging channel at 2 s instead.
 - **The Sun is checked for where it is now, not where it will be.** A column
   can be clear when it is chosen and not by the time it is measured. At dusk
   this errs safe; at dawn it does not.
-- **Daylight columns near the Sun are unreachable** and the run spends time
-  discovering that (terminus-54: no low route around the Sun exists yet).
+- **Daylight columns inside the Sun cone are unreachable** and the run spends
+  time discovering that. For most columns outside it there is a way round the Sun,
+  in simulation (terminus-54).
