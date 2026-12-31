@@ -1447,12 +1447,16 @@ Report the strategy that failed, not just the refusal. "No Sun-safe path" gave n
 route shape existed; "over-the-top routing needs the Sun below about 50°, it is at 57" is a
 decision the operator can act on.
 
-**Closed in simulation 2026-12-31 (terminus-54), not yet flown.** Routes driven one axis at a time
-had already opened most of these slews. The rest needed a third leg: step aside in declination or
-in RA, travel, then come in (`Pointer.detours`). The old planner refused 47 of 876 plans (438 daylight
-slews that needed a route, each with a floor of −5° and of 0°); with detours it refuses none, and no
-path comes nearer the Sun than the same 30° cone. Refusals had looked like the cone being too wide.
-They were route shapes nobody had offered.
+**Mostly closed in simulation 2026-12-31 (terminus-54), not yet flown.** Routes driven one axis at a
+time had already opened most of these slews. Most of the rest needed a third leg: step aside in
+declination or in RA, travel, then come in (`Pointer.detours`). Over 480 plans (240 random daylight
+slews that needed a route, each with a floor of −5° and of 0°) the old planner refused 22 and the new
+one 1, with the same 30° cone. They had been route shapes nobody had offered, not a cone too wide.
+
+**A route planned at the cone's edge is flown inside it.** A goto counts as arrived 0.6° off
+(`ARRIVE_DEG`), so a detour planned at 30.5° flew at 29.75° in simulation. Detours therefore have to
+clear the cone by that much more, and one slew of the six on the ticket stays refused for it.
+Ordinary routes are still planned to the bare cone.
 
 ---
 

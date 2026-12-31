@@ -120,5 +120,5 @@ imaging channel at 2 s instead.
   can be clear when it is chosen and not by the time it is measured. At dusk
   this errs safe; at dawn it does not.
 - **Daylight columns inside the Sun cone are unreachable** and the run spends
-  time discovering that. Columns outside it are reached by going round the Sun
-  (terminus-54).
+  time discovering that. For most columns outside it there is a way round the Sun,
+  in simulation (terminus-54).

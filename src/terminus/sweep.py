@@ -611,7 +611,7 @@ class Pointer:
 
     @staticmethod
     def route_cost(rd0, waypoints):
-        """Total axis travel in degrees. Cheapest safe route wins.
+        """Total axis travel in degrees.
 
         Sum of both axes rather than the max: the legs are deliberately
         single-axis, so the mount really does drive them one after another and
@@ -632,9 +632,10 @@ class Pointer:
         shortest of what is left — rather than requiring that ALL shapes be safe,
         which is a test no route has to pass once we are the one driving.
 
-        If none is left, try the detours, under the same limits. There the widest
-        berth wins and cost only breaks ties: a detour runs for minutes, and one
-        that starts at the cone's edge is abandoned partway when the Sun moves.
+        If none is left, try the detours. They must clear the cone by ARRIVE_DEG
+        as well, because a goto that lands that far off counts as arrived. The
+        widest berth wins and cost only breaks ties: the mount has refused gotos
+        that were outside our cone (FIRMWARE_SUN_MARGIN).
         """
         candidates = list(self.routes(rd0, rd1))
         # The below-horizon corridor, in both directions. It is usually the
@@ -647,21 +648,21 @@ class Pointer:
             wps = self.corridor_route(az0, alt0, az1, alt1, clockwise)
             if wps:
                 candidates.append((f"corridor/{'cw' if clockwise else 'ccw'}", wps))
-        if safe := self._safe_routes(rd0, candidates):
+        if safe := self._safe_routes(rd0, candidates, self.cone):
             _sep, cost, name, wps = min(safe, key=lambda t: t[1])
-        elif safe := self._safe_routes(rd0, self.detours(rd0, rd1)):
+        elif safe := self._safe_routes(rd0, self.detours(rd0, rd1), self.cone + ARRIVE_DEG):
             _sep, cost, name, wps = min(safe, key=lambda t: (-round(t[0]), t[1]))
         else:
             return None
         return name, wps, cost
 
-    def _safe_routes(self, rd0, candidates):
-        """The candidates that keep outside the cone and above the mount's floor,
+    def _safe_routes(self, rd0, candidates, clear):
+        """The candidates that stay `clear` degrees from the Sun and above the mount's floor,
         as (closest approach to the Sun, cost, name, waypoints)."""
         return [
             (sep, self.route_cost(rd0, wps), name, wps)
             for name, wps in candidates
-            if (sep := self.route_min_sep(rd0, wps)) >= self.cone
+            if (sep := self.route_min_sep(rd0, wps)) >= clear
             and self.route_min_alt(rd0, wps) >= self.MIN_ALT_DEG - ROUTE_FLOOR_SLACK_DEG
         ]
 
@@ -929,21 +930,23 @@ class Pointer:
                     )
                 self._goto_wait(*target, SETTLE)
             else:
-                saz, salt = self.sky.sun()
-                under = -self.safe_depth()
                 raise SunGuard(
                     f"no Sun-safe path to ({az:.0f},{alt:.0f}) "
                     f"(direct min sep {self.path_min_sep(cur, target):.1f} deg). "
-                    f"The Sun is at ({saz:.0f},{salt:.0f}); going round and over it were tried, and "
-                    + (
-                        f"going under it needs altitude {under:.0f}, below this mount's floor "
-                        f"of {self.MIN_ALT_DEG:.0f}"
-                        if under < self.MIN_ALT_DEG
-                        else "so was going under it"
-                    )
+                    + self._what_was_tried()
                 )
         rd = self.sc.equ_coord()
         return self.sky.radec_to_altaz(*rd) if rd else (az, alt)
+
+    def _what_was_tried(self):
+        saz, salt = self.sky.sun()
+        tried = f"The Sun is at ({saz:.0f},{salt:.0f}); going round and over it were tried, and "
+        if self.corridor_alt() is not None:
+            return tried + "so was going under it"
+        return tried + (
+            f"going under it needs altitude {-self.safe_depth():.1f}, below this mount's "
+            f"floor of {self.MIN_ALT_DEG:.1f}"
+        )
 
     PARK_VIA_ALT = 25.0
     PARK_TIMEOUT_S = 90
