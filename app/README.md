@@ -32,7 +32,7 @@ named IPC functions, and main checks each argument before forwarding it.
 
 Quitting closes the sidecar's stdin, and the sidecar parks the scope and
 exits. If the main process crashes, the OS closes the pipe, so the sidecar
-still parks. A kill (the fallback after 5 s) skips the park on Windows.
+still parks. A kill (the fallback after 5 min) skips the park on Windows.
 
 The sidecar's stderr, including every line of a site build, goes to
 `<logs>/sidecar.log`: `%APPDATA%\terminus\logs` on Windows,

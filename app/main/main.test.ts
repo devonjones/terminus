@@ -27,9 +27,14 @@ const h = vi.hoisted(() => {
     request: vi.fn(async (_sc: unknown, p: string, body?: unknown) => ({ p, body })),
     view: vi.fn(async (_sc: unknown, p: string) => ({ view: p })),
     showOpenDialog: vi.fn(),
+    existsSync: vi.fn(() => false), // no vendored Hugin, whatever this checkout holds
   };
 });
 
+vi.mock("node:fs", async (original) => ({
+  ...(await original<typeof import("node:fs")>()),
+  existsSync: h.existsSync,
+}));
 vi.mock("electron", () => ({
   app: h.app,
   BrowserWindow: class {

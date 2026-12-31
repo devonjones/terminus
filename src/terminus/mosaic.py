@@ -85,7 +85,7 @@ def _run(cmd, cwd=None, on_line=None):
     cmd = [tool or cmd[0], *cmd[1:]]
     try:
         if on_line is None:
-            p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+            p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace")
             if p.returncode != 0:
                 raise MosaicError(f"{cmd[0]} failed: {p.stderr.strip()[:400]}")
             return p.stdout

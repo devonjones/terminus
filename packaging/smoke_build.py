@@ -48,7 +48,7 @@ def view(img, az, alt):
 
 def main(engine, hugin=None):
     with tempfile.TemporaryDirectory() as tmp:
-        site = os.path.join(tmp, "a site")  # a space, as in many Windows user folders
+        site = os.path.join(tmp, "a site あ")  # as in some Windows user folders
         os.makedirs(os.path.join(site, "photos"))
         exif = Image.Exif()
         ifd = exif.get_ifd(0x8769)

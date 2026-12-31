@@ -1,6 +1,7 @@
 """The app sidecar's HTTP API: auth, Host/Origin checks, routes, and park-on-exit."""
 
 import http.client
+import io
 import json
 import os
 import pathlib
@@ -1192,6 +1193,19 @@ def test_the_pipeline_entry_point_exits_and_takes_its_tool_down_on_eof(tmp_path)
         time.sleep(0.05)
     else:
         raise AssertionError("the pipeline's Hugin tool outlived it")
+
+
+def test_the_pipeline_child_can_print_a_path_outside_the_pipes_encoding(monkeypatch):
+    """A Windows pipe is in the ANSI code page, and a user folder need not be."""
+    from terminus import server
+
+    out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(server.sites, "exit_on_eof", lambda: None)
+    monkeypatch.setattr(server.sites, "run_pipeline", lambda d, kind: print("wrote", d))
+    server.main(["--pipeline", "C:/Users/観測/site"])
+    out.flush()
+    assert out.buffer.getvalue().strip() == b"wrote C:/Users/??/site"
 
 
 def test_a_busy_build_refuses_before_copying_anything(serve, tmp_path, monkeypatch):

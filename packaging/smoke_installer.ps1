@@ -49,6 +49,18 @@ try {
   if (-not $p.HasExited) { taskkill /T /F /PID $p.Id }
   if (Test-Path $log) { Copy-Item $log $out }
 }
+
+# The window has gone and the engine is still parking: the installer must refuse then too.
+$s = New-Object System.Diagnostics.ProcessStartInfo "$app\resources\engine\terminus-engine.exe", "--sites `"$env:TEMP\terminus-sites`""
+$s.UseShellExecute = $false
+$s.RedirectStandardInput = $true
+$e = [System.Diagnostics.Process]::Start($s)
+$i = Start-Process $setup -ArgumentList "/S" -Wait -PassThru
+$alive = -not $e.HasExited
+$e.StandardInput.Close()
+if (-not $alive) { throw "the engine did not survive the installer" }
+if (-not $i.ExitCode) { throw "the installer ran over a running engine" }
+if (-not $e.WaitForExit(30000)) { throw "the engine did not stop when its stdin closed" }
 $env:PATH = $path
 if (-not (Select-String -Quiet "park: no scope linked" $log)) { throw "the engine did not reach its park" }
 if (Get-Process terminus-engine -ErrorAction SilentlyContinue) { throw "the engine is still running" }

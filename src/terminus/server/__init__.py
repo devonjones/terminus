@@ -541,6 +541,8 @@ def main(argv=None):
 
         mosaic.HUGIN_BIN = args.hugin
     if args.pipeline:
+        # A Windows pipe is in the ANSI code page: a path outside it must not stop the build.
+        sys.stdout.reconfigure(errors="replace")
         threading.Thread(target=sites.exit_on_eof, daemon=True).start()
         return sites.run_pipeline(args.pipeline, args.kind)
     if not args.sites:
