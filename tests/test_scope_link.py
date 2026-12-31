@@ -957,6 +957,43 @@ def test_a_slew_with_the_sun_between_its_axes_is_not_sent_in_one_go(monkeypatch)
         assert ptr.path_min_sep(start, end, margin=0.0) >= 30.0
 
 
+@pytest.mark.parametrize("sun_alt, goes_direct", [(15.0, False), (-10.0, True)])
+def test_a_slew_far_round_in_ra_is_driven_in_legs_the_short_way(monkeypatch, sun_alt, goes_direct):
+    """11 h apart: near 12 h the mount may take the way that nobody checked. This Sun is well
+    clear of the short way (RA 10 h to 21 h) and right on the long one."""
+    here, there, sun = (10.0, 5.0), (21.0, 20.0), (3.5, sun_alt)
+    ptr = _pointer_at(monkeypatch, sun, here)
+    assert ptr.path_min_sep(here, there) > 60.0
+    ptr.point_to(there[0] * 15.0, there[1])
+    legs = [here, *ptr.sc.gotos]
+    assert legs[-1] == pytest.approx(there, abs=1e-6)
+    turns = [((b[0] - a[0] + 12) % 24) - 12 for a, b in zip(legs, legs[1:], strict=False)]
+    if goes_direct:  # the Sun is down: either way round is harmless
+        assert len(turns) == 1
+    else:
+        assert max(map(abs, turns)) <= 6.0 and sum(turns) == pytest.approx(11.0)
+
+
+def test_neither_leg_over_the_top_goes_far_round_in_ra(monkeypatch):
+    """170 deg apart: a waypoint halfway is 85 from both ends, one 30 deg aside is 115 from one."""
+    ptr = _pointer_at(monkeypatch, (100 / 15, 0.0), (200 / 15, 0.0))
+    monkeypatch.setattr(Pointer, "plan_route", lambda *a: None)
+    halfway = 10.0
+
+    def seps(self, rd0, rd1, margin=None):
+        ends = {round(rd0[0] * 15.0), round(rd1[0] * 15.0)}
+        # The direct way is clear of the cone, though not by a whole landing error.
+        return halfway if 115 in ends else 30.1 if ends == {200, 30} else 90.0
+
+    monkeypatch.setattr(Pointer, "path_min_sep", seps)
+    with pytest.raises(SunGuard, match=r"would turn 11\.3 h in RA and might go the long way"):
+        ptr.point_to(30.0, 0.0)
+    assert ptr.sc.gotos == []
+    halfway = 90.0
+    ptr.point_to(30.0, 0.0)
+    assert [round(ra * 15.0) for ra, _dec in ptr.sc.gotos] == [115, 30]
+
+
 def _near_the_sun(monkeypatch, mount=None):
     """2026-09-10 21:20 UTC: 31.4 deg from the Sun, no route to the park position."""
     sky = _morning(monkeypatch, "2026-09-10T21:20:00Z")
