@@ -197,8 +197,11 @@ class Recorder:
                 path.append((now - began, *axes))
                 here = rd
             last = path[-2:]
-            if moving or (len(last) == 2 and ang_sep(*_deg(last[0]), *_deg(last[1])) > 0.05):
-                still, ran = now, ran or now  # when it began to move
+            turned = len(last) == 2 and ang_sep(*_deg(last[0]), *_deg(last[1])) > 0.05
+            if turned or moving:
+                still = now
+            if turned:  # its word alone is no proof that it moves
+                ran = ran or now
             if self.stop_after and ran and not stop_sent and now - ran >= self.stop_after:
                 self.sc.abort()
                 self.log(event="abort", n=self.n)
@@ -397,7 +400,7 @@ def main(argv=None, connect=Alpaca):
         pretend = run(plan, night)
         finish(plan, night)
         print("END OF THE PLAN. Nothing has moved.")
-        clock = time.strftime("%H:%M")
+        clock = time.strftime("%H:%M %Z")
         print(f"\nThis computer says it is {clock}, and the scope says where it stands. By those,")
         print(f"the Sun is at altitude {sun:.1f}. It must be under {SUN_DOWN:g}.")
         if args.dry_run:

@@ -285,8 +285,11 @@ def test_a_park_in_daylight_is_planned_again_after_a_long_wait(night, capsys, mo
     assert len(planned) == 3, "in the dry plan, before the wait and after it"
 
 
-def test_a_mount_that_never_moves_does_not_pass_the_stop_test(night, capsys):
+@pytest.mark.parametrize("claims", [False, True])
+def test_a_mount_that_never_moves_does_not_pass_the_stop_test(night, capsys, claims):
     mount = Mount(night.clock)
+    moving = mount.moving
+    mount.moving = lambda: moving() or (claims and len(mount.gotos) == 2 and not mount.aborts)
     goto = mount.goto
 
     def stuck(ra, dec):
@@ -297,7 +300,8 @@ def test_a_mount_that_never_moves_does_not_pass_the_stop_test(night, capsys):
     mount.goto = stuck
     night.go(mount)
     out = capsys.readouterr().out
-    assert "stopping works" not in out and "never moved" in out
+    assert "stopping works" not in out
+    assert ("still moving after 180 s" if claims else "never moved") in out
 
 
 def test_a_lost_log_does_not_trip_the_end_of_the_run(night, capsys, tmp_path):
