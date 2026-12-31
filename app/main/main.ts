@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, session, type IpcMainInvokeEvent } from "electron";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AppState } from "../src/api/types";
@@ -17,7 +17,49 @@ const indexHtml = path.join(__dirname, "index.html");
 const indexUrl = pathToFileURL(indexHtml).href;
 let sidecar: Sidecar | undefined;
 let quitting = false;
+let stopping = false;
 const logPath = () => path.join(app.getPath("logs"), "sidecar.log");
+const sitesDir = () => path.join(app.getPath("userData"), "sites");
+
+// One file per telescope the engine linked and has not since parked and let go of
+// (server/scope.py, OPEN). Any left once the engine is gone: say so.
+const OPEN = "telescope-open-";
+const WHAT_TO_DO =
+  "Check that its arm is closed. If it is still moving, let it finish. If it is open in daylight, " +
+  "cover it, or turn the whole telescope so that it faces away from the Sun. Do not park it from " +
+  "another app while it is uncovered in daylight: that may swing it past the Sun. Once it is " +
+  "covered, or after dark, connect to it in terminus and press Park.";
+let warning = false;
+
+async function warnIfLeftOpen() {
+  warning = true;
+  try {
+    const files = existsSync(sitesDir()) ? readdirSync(sitesDir()) : [];
+    for (const file of files.filter((f) => f.startsWith(OPEN))) {
+      const { response } = await dialog.showMessageBox({
+        type: "warning",
+        title: "terminus",
+        message: "The telescope may still be open",
+        detail:
+          `terminus stopped before it could confirm that the telescope at ${file.slice(OPEN.length)} ` +
+          "was parked, or is still parking it. The Sun can destroy an open telescope's camera. " +
+          `${WHAT_TO_DO}\n\nLog: ${logPath()}`,
+        buttons: ["It is closed", "Remind me next time"],
+        defaultId: 1,
+        cancelId: 1,
+      });
+      if (response === 0) rmSync(path.join(sitesDir(), file), { force: true });
+    }
+  } catch (e) {
+    dialog.showErrorBox(
+      "The telescope may still be open",
+      `terminus could not check or clear its record of it: ${(e as Error).message}\n\n` +
+        `If you used a telescope: ${WHAT_TO_DO}`,
+    );
+  } finally {
+    warning = false;
+  }
+}
 
 function fromOurPage(e: IpcMainInvokeEvent) {
   if (e.senderFrame?.url !== indexUrl) throw new Error("IPC from an unexpected frame");
@@ -237,6 +279,8 @@ function engine(): { command: string; args: string[]; cwd: string } {
 
 async function boot() {
   mkdirSync(path.dirname(logPath()), { recursive: true });
+  await warnIfLeftOpen(); // before the engine: it may not start, and a new link writes a new file
+  if (quitting) return app.quit(); // asked for while the warning was up
   const hugin = huginDir();
   const { command, args, cwd } = engine();
   const sc = (sidecar = await startSidecar({
@@ -244,7 +288,7 @@ async function boot() {
     args: [
       ...args,
       "--sites",
-      path.join(app.getPath("userData"), "sites"),
+      sitesDir(),
       ...(hugin ? ["--hugin", hugin] : []),
       ...(dev ? ["--dev"] : []),
     ],
@@ -258,7 +302,7 @@ async function boot() {
       "terminus engine stopped",
       `It exited (${signal ?? `code ${code}`}).\n\nLog: ${logPath()}`,
     );
-    app.quit();
+    warnIfLeftOpen().finally(() => app.quit());
   });
   if (dev) writeDevSession(sc);
 
@@ -296,10 +340,18 @@ if (!app.requestSingleInstanceLock()) {
 
 app.on("window-all-closed", () => app.quit());
 app.on("before-quit", () => (quitting = true));
-// Hold the quit until the sidecar has exited (parked, unless it had to be killed).
+// Hold the quit until the sidecar has exited and any warning is answered.
 app.on("will-quit", (e) => {
+  if (warning) return e.preventDefault();
   const proc = sidecar?.proc;
   if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
   e.preventDefault();
-  stopSidecar(proc, SCOPE_MOTION_MS).finally(() => app.quit());
+  if (stopping) return;
+  stopping = true;
+  stopSidecar(proc, SCOPE_MOTION_MS)
+    .finally(() => {
+      sidecar = undefined;
+      return warnIfLeftOpen();
+    })
+    .finally(() => app.quit());
 });

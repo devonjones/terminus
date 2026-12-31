@@ -1,7 +1,7 @@
 // Launch the real app (Electron + Python sidecar from the repo's .venv) and drive it.
 import { _electron as electron, expect, test } from "@playwright/test";
 import { execFile } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -68,6 +68,25 @@ test("shows the sidecar's state, changes tab, and parks the sidecar on quit", as
   await expect
     .poll(() => readFileSync(log, "utf8").slice(before))
     .toContain("park: no scope linked");
+});
+
+test("closing warns about a telescope left open, and 'It is closed' clears it", async () => {
+  const data = mkdtempSync(path.join(os.tmpdir(), "terminus-open-"));
+  const note = path.join(data, "sites", "telescope-open-10.5.2.65");
+  const seen = path.join(data, "seen");
+  const app = await electron.launch({ args: [appDir, `--user-data-dir=${data}`] });
+  await expect((await app.firstWindow()).locator("footer")).toContainText("scope: none");
+  await app.evaluate(({ dialog }, seen) => {
+    dialog.showMessageBox = (async (o: { detail: string }) => {
+      process.getBuiltinModule("node:fs").writeFileSync(seen, o.detail);
+      return { response: 0, checkboxChecked: false };
+    }) as unknown as typeof dialog.showMessageBox;
+  }, seen);
+  writeFileSync(note, "");
+  await app.close();
+  expect(readFileSync(seen, "utf8")).toContain("10.5.2.65");
+  expect(existsSync(note)).toBe(false);
+  rmSync(data, { recursive: true, force: true });
 });
 
 test("--dev: dev-snap attaches over CDP, clicks, and saves a screenshot and /dev/state", async () => {
