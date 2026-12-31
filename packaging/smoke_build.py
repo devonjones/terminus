@@ -71,10 +71,10 @@ def main(engine, hugin=None):
             finally:
                 p.kill()  # a hung engine: leaving the block would wait for it again
         assert code == 0, f"the engine exited with {code}"
-        with open(os.path.join(site, "photo_mask.yaml")) as fh:
+        with open(os.path.join(site, "photo_mask.yaml"), encoding="utf-8") as fh:
             backend = yaml.safe_load(fh)["meta"]["backend"]
         assert backend.startswith("heuristic"), f"read by {backend}: no SegFormer may ship"
-        with open(os.path.join(site, "horizon.yaml")) as fh:
+        with open(os.path.join(site, "horizon.yaml"), encoding="utf-8") as fh:
             alts = [c["alt"] for c in yaml.safe_load(fh)["horizon"].values()]
         # Four views 30 degrees apart cover about 155, and the ground starts at SKYLINE.
         assert len(alts) > 130, f"only {len(alts)} columns"
