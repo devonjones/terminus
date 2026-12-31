@@ -49,6 +49,7 @@ FIRMWARE_SUN_MARGIN = 10.0
 MAX_TARGET_DEC = 88.5  # never command a goto nearer a pole than this
 MAX_VIA_DEC = 80.0  # a waypoint nearer a pole than this is unreachable: RA is
 #                     singular there and the mount cannot converge
+DETOUR_STEP_DEG = 10.0  # spacing of the places a detour may step aside to
 
 
 class SunGuard(Exception):
@@ -528,9 +529,19 @@ class Pointer:
         """
         ra0, dec0 = rd0
         ra1, dec1 = rd1
+        out = []
+        for label, ra_steps in self._ra_ways(ra0, ra1):
+            out.append((f"dec_first/{label}", [(ra0 % 24.0, dec1)] + [(r, dec1) for r in ra_steps]))
+            out.append(
+                (f"ra_first/{label}", [(r, dec0) for r in ra_steps] + [(ra_steps[-1], dec1)])
+            )
+        return out
+
+    def _ra_ways(self, ra0, ra1):
+        """The RA stops from ra0 to ra1, as ("short", stops) and ("long", stops)."""
         short = wrap_ra(ra1 - ra0)
         long_way = short - 24.0 if short > 0 else short + 24.0
-        out = []
+        ways = []
         for label, dra in (("short", short), ("long", long_way)):
             n = max(1, int(math.ceil(abs(dra) / self.MAX_RA_LEG_H)))
             # Wrapped, because these are COMMANDED to the mount. RA -3.795 is not
@@ -539,12 +550,38 @@ class Pointer:
             # columns later. Safe to wrap only because the legs are split — a
             # step under MAX_RA_LEG_H has an unambiguous shortest direction, so
             # wrapping cannot turn a deliberate long way back into the short one.
-            ra_steps = [(ra0 + dra * (i + 1) / n) % 24.0 for i in range(n)]
-            out.append((f"dec_first/{label}", [(ra0 % 24.0, dec1)] + [(r, dec1) for r in ra_steps]))
-            out.append(
-                (f"ra_first/{label}", [(r, dec0) for r in ra_steps] + [(ra_steps[-1], dec1)])
-            )
+            ways.append((label, [(ra0 + dra * (i + 1) / n) % 24.0 for i in range(n)]))
+        return ways
+
+    def detours(self, rd0, rd1):
+        """Routes that first step ASIDE on one axis, for when every route in
+        `routes` is blocked: through a declination, or a right ascension, that is
+        neither the start's nor the target's. Single-axis legs, as in `routes`."""
+        ra0, dec0 = rd0
+        ra1, dec1 = rd1
+        out = []
+        for dec in np.arange(-MAX_VIA_DEC, MAX_VIA_DEC + 1.0, DETOUR_STEP_DEG).tolist():
+            for label, ras in self._ra_ways(ra0, ra1):
+                wps = [(ra0 % 24.0, dec), *((r, dec) for r in ras), (ras[-1], dec1)]
+                out.append((f"via_dec{dec:+.0f}/{label}", wps))
+        for ra in np.arange(0.0, 24.0, DETOUR_STEP_DEG / 15.0).tolist():
+            for label0, there in self._ra_ways(ra0, ra):
+                for label1, onward in self._ra_ways(ra, ra1):
+                    wps = [*((r, dec0) for r in there), (ra, dec1), *((r, dec1) for r in onward)]
+                    out.append((f"via_ra{ra:.1f}h/{label0}/{label1}", wps))
         return out
+
+    def _route_altaz(self, rd0, waypoints, samples):
+        """(az, alt) along a route, converted in one call: astropy costs about the
+        same for one point as for hundreds, and a plan checks many routes."""
+        ras, decs, a = [], [], rd0
+        t = np.arange(samples + 1) / samples
+        for b in waypoints:
+            ras.append(a[0] + wrap_ra(b[0] - a[0]) * t)
+            decs.append(a[1] + (b[1] - a[1]) * t)
+            a = b
+        az, alt = self.sky.radec_to_altaz(np.concatenate(ras) % 24.0, np.concatenate(decs))
+        return zip(az.tolist(), alt.tolist(), strict=True)
 
     def route_min_sep(self, rd0, waypoints, samples=PATH_SAMPLES):
         """Smallest Sun separation along an explicit route. Sun read at call time.
@@ -564,32 +601,13 @@ class Pointer:
         saz, salt = self.sky.sun()
         if salt < SUN_SAFE_ALT:
             return 180.0
-        worst = 180.0
-        a = rd0
-        for b in waypoints:
-            dra = wrap_ra(b[0] - a[0])
-            for i in range(samples + 1):
-                t = i / samples
-                ra = a[0] + dra * t
-                dec = a[1] + (b[1] - a[1]) * t
-                az, alt = self.sky.radec_to_altaz(ra % 24.0, dec)
-                worst = min(worst, ang_sep(az, alt, saz, salt))
-            a = b
-        return worst
+        return min(ang_sep(*p, saz, salt) for p in self._route_altaz(rd0, waypoints, samples))
 
     def route_min_alt(self, rd0, waypoints, samples=PATH_SAMPLES):
         """Lowest altitude along a route, sampled as `route_min_sep` samples it.
         A route under the mount's floor is one the mount refuses (Alpaca:
         "below horizon"), so it is no route at all."""
-        lowest, a = 90.0, rd0
-        for b in waypoints:
-            dra = wrap_ra(b[0] - a[0])
-            for i in range(samples + 1):
-                t = i / samples
-                ra, dec = a[0] + dra * t, a[1] + (b[1] - a[1]) * t
-                lowest = min(lowest, self.sky.radec_to_altaz(ra % 24.0, dec)[1])
-            a = b
-        return lowest
+        return min(alt for _az, alt in self._route_altaz(rd0, waypoints, samples))
 
     @staticmethod
     def route_cost(rd0, waypoints):
@@ -607,12 +625,16 @@ class Pointer:
         return cost
 
     def plan_route(self, rd0, rd1):
-        """Cheapest route that never approaches the Sun. None if there is none.
+        """A route that never approaches the Sun. None if there is none.
 
         Plan every shape, discard the ones that come inside the cone or dip
         under the mount's floor (route_min_alt), take the
         shortest of what is left — rather than requiring that ALL shapes be safe,
         which is a test no route has to pass once we are the one driving.
+
+        If none is left, try the detours, under the same limits. There the widest
+        berth wins and cost only breaks ties: a detour runs for minutes, and one
+        that starts at the cone's edge is abandoned partway when the Sun moves.
         """
         candidates = list(self.routes(rd0, rd1))
         # The below-horizon corridor, in both directions. It is usually the
@@ -625,16 +647,23 @@ class Pointer:
             wps = self.corridor_route(az0, alt0, az1, alt1, clockwise)
             if wps:
                 candidates.append((f"corridor/{'cw' if clockwise else 'ccw'}", wps))
-        safe = [
-            (self.route_cost(rd0, wps), name, wps)
+        if safe := self._safe_routes(rd0, candidates):
+            _sep, cost, name, wps = min(safe, key=lambda t: t[1])
+        elif safe := self._safe_routes(rd0, self.detours(rd0, rd1)):
+            _sep, cost, name, wps = min(safe, key=lambda t: (-round(t[0]), t[1]))
+        else:
+            return None
+        return name, wps, cost
+
+    def _safe_routes(self, rd0, candidates):
+        """The candidates that keep outside the cone and above the mount's floor,
+        as (closest approach to the Sun, cost, name, waypoints)."""
+        return [
+            (sep, self.route_cost(rd0, wps), name, wps)
             for name, wps in candidates
-            if self.route_min_sep(rd0, wps) >= self.cone
+            if (sep := self.route_min_sep(rd0, wps)) >= self.cone
             and self.route_min_alt(rd0, wps) >= self.MIN_ALT_DEG - ROUTE_FLOOR_SLACK_DEG
         ]
-        if not safe:
-            return None
-        cost, name, wps = min(safe, key=lambda t: t[0])
-        return name, wps, cost
 
     def path_min_sep(self, rd0, rd1):
         """Smallest Sun separation (deg) over every plausible RA/Dec path from
@@ -900,9 +929,18 @@ class Pointer:
                     )
                 self._goto_wait(*target, SETTLE)
             else:
+                saz, salt = self.sky.sun()
+                under = -self.safe_depth()
                 raise SunGuard(
                     f"no Sun-safe path to ({az:.0f},{alt:.0f}) "
-                    f"(direct min sep {self.path_min_sep(cur, target):.1f} deg)"
+                    f"(direct min sep {self.path_min_sep(cur, target):.1f} deg). "
+                    f"The Sun is at ({saz:.0f},{salt:.0f}); going round and over it were tried, and "
+                    + (
+                        f"going under it needs altitude {under:.0f}, below this mount's floor "
+                        f"of {self.MIN_ALT_DEG:.0f}"
+                        if under < self.MIN_ALT_DEG
+                        else "so was going under it"
+                    )
                 )
         rd = self.sc.equ_coord()
         return self.sky.radec_to_altaz(*rd) if rd else (az, alt)

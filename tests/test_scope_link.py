@@ -11,7 +11,14 @@ from test_server import call, conforms, serve  # noqa: F401 (serve is a fixture)
 
 from terminus.client import SeestarError
 from terminus.server import scope as scopes
-from terminus.sweep import Pointer, PointingError, PointingUnreadable, Sky, SunGuard
+from terminus.sweep import (
+    Pointer,
+    PointingError,
+    PointingUnreadable,
+    Sky,
+    SunGuard,
+    ang_sep,
+)
 
 
 class FakeMount:
@@ -411,6 +418,10 @@ def test_routes_stay_above_the_mounts_floor(monkeypatch):
     ptr.MIN_ALT_DEG = -90.0
     assert ptr.plan_route(here, west) is not None  # control: below the floor it plans
     ptr.MIN_ALT_DEG = 0.0
+    assert ptr._safe_routes(here, ptr.routes(here, west)) == []
+    _name, detour, _cost = ptr.plan_route(here, west)
+    assert ptr.route_min_alt(here, detour) >= -0.5
+    ptr.MIN_ALT_DEG = 25.0  # above where the tube is: nothing can be promised
     assert ptr.plan_route(here, west) is None
 
 
@@ -608,3 +619,59 @@ def test_a_preview_is_never_of_somewhere_else():
     link.ptr.point_to = lambda az, alt: None
     link.point(10.0, 20.0)
     assert link.preview_jpeg() is None
+
+
+@pytest.mark.parametrize(
+    "when, start, target",
+    [
+        ("2026-10-10T21:04:00Z", (290, 5), (180, 40)),
+        ("2026-12-21T19:44:00Z", (255, 25), (105, 20)),
+        ("2026-12-21T18:58:00Z", (125, 35), (270, 10)),
+        ("2026-08-05T15:06:00Z", (215, 60), (55, 35)),
+        ("2026-06-21T23:22:00Z", (45, 10), (230, 15)),
+        ("2026-08-05T23:30:00Z", (235, 20), (290, 55)),
+    ],
+)
+def test_a_detour_reaches_what_was_refused(monkeypatch, when, start, target):
+    """The slews terminus refused in 182 simulated ones that needed a route, at the
+    Alpaca floor, the stricter one (terminus-54).
+    What is checked is the path the mount flies, sampled apart from the planner's code."""
+    _morning(monkeypatch, when)
+    sky = Sky(40.0, -105.0)
+    sun = sky.sun()
+    here = tuple(map(float, sky.altaz_to_radec(*start)))
+    mount = _Mount(here)
+    ptr = Pointer(mount, sky, 30.0, 5.0)
+    ptr.MIN_ALT_DEG = 0.0
+    az, alt = ptr.point_to(*target)
+    assert ang_sep(az, alt, *target) < 0.01
+    for ra, dec in mount.gotos:
+        dra = (ra - here[0] + 12) % 24 - 12
+        assert abs(dra) < 1e-9 or abs(dec - here[1]) < 1e-9, "one axis at a time"
+        assert abs(dra) <= Pointer.MAX_RA_LEG_H + 1e-9, "the mount could go the other way round"
+        t = np.linspace(0, 1, 200)
+        path = sky.radec_to_altaz((here[0] + dra * t) % 24, here[1] + (dec - here[1]) * t)
+        assert min(ang_sep(a, e, *sun) for a, e in zip(*path, strict=True)) >= 30.0
+        assert min(path[1]) >= -0.5
+        here = (ra, dec)
+
+
+def test_a_detour_is_taken_only_when_no_ordinary_route_is_clear(monkeypatch):
+    sky = _morning(monkeypatch, "2026-12-21T19:44:00Z")
+    ptr = Pointer(_Mount(None), sky, 30.0, 5.0)
+    ends = sky.altaz_to_radec(255, 25), sky.altaz_to_radec(105, 20)
+    assert ptr.plan_route(*ends)[0].startswith("via_")
+    ptr.cone = 5.0
+    assert not ptr.plan_route(*ends)[0].startswith("via_")
+
+
+def test_a_refusal_says_where_the_sun_is_and_what_was_tried(monkeypatch):
+    sky = _morning(monkeypatch)
+    ptr = Pointer(_Mount(sky.altaz_to_radec(75.8, 1.2)), sky, 30.0, 5.0)
+    monkeypatch.setattr(Pointer, "_safe_routes", lambda *a: [])
+    monkeypatch.setattr(Pointer, "path_min_sep", lambda *a: 12.7)
+    with pytest.raises(
+        SunGuard, match=r"direct min sep 12.7.*Sun is at \(111,15\).*altitude -20.*floor of 0"
+    ):
+        ptr.point_to(260.0, 30.0)
+    assert ptr.sc.gotos == []
