@@ -1,21 +1,25 @@
 """Windows: end the session under the app, as a shutdown does, and time the park.
 
-    python packaging/probe_session_end.py [--after-close]
+    python packaging/probe_session_end.py [--after-close | --crash]
 
 Run it from the repo root, after these in app/: npm ci, npx --no install-electron,
 npm run build.
 
 Sends the window WM_QUERYENDSESSION and, if it agrees, WM_ENDSESSION. A real
 shutdown then also ends the engine after about 5 s, which this cannot do.
+
+--crash kills the app's main process instead: the engine must still park, then exit.
 """
 
 import ctypes
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 from ctypes import wintypes
 
@@ -59,6 +63,31 @@ def window(user32, pid):
     return found[0] if found else None
 
 
+def serving(url):
+    try:
+        socket.create_connection((url.hostname, url.port), timeout=2).close()
+        return True
+    except OSError:
+        return False
+
+
+def crash(app, url):
+    """Kill only the app's main process. The engine must park the scope and then go."""
+    asked = time.time()
+    app.kill()
+    app.wait(10)
+    say("the app was killed; engine still serving:", serving(url))
+    while time.time() - asked < STOW_S + 60 and "stowed" not in seen:
+        time.sleep(0.1)
+    say("seconds after the crash:", {k: round(seen[k] - asked, 1) for k in ("parking", "stowed") if k in seen})  # fmt: skip
+    if "stowed" not in seen:
+        say("RESULT: the engine did NOT park after the app crashed")
+        return 1
+    until(lambda: not serving(url), 30, "the engine to stop after its park")
+    say("RESULT: the engine parked the scope after the app crashed, then stopped")
+    return 0
+
+
 def main():
     user32 = ctypes.WinDLL("user32")
     user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
@@ -88,6 +117,8 @@ def main():
         )
         with urllib.request.urlopen(req, timeout=60) as r:
             say("linked:", r.read()[:160])
+        if "--crash" in sys.argv:
+            return crash(app, urllib.parse.urlparse(s["sidecar"]))
         asked = time.time()
         if "--after-close" in sys.argv:  # close the window, then shut down during the park
             user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE

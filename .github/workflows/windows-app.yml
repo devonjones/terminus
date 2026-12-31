@@ -85,3 +85,5 @@ jobs:
         run: uv run --no-sync python packaging/probe_session_end.py
       - name: Close the app, then end the session during the park
         run: uv run --no-sync python packaging/probe_session_end.py --after-close
+      - name: Kill the app and see the engine park
+        run: uv run --no-sync python packaging/probe_session_end.py --crash
