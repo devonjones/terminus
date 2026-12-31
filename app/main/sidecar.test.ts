@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("node:child_process", () => ({ spawn: vi.fn() }));
 const logStream = new PassThrough();
-logStream.setMaxListeners(0); // every test here starts an engine on this one log
+logStream.setMaxListeners(0); // the tests share this one log
 vi.mock("node:fs", () => ({ createWriteStream: () => logStream }));
 
 import { spawn } from "node:child_process";

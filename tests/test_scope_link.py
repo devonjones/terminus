@@ -138,6 +138,21 @@ def test_disconnect_parks_then_unlinks(linked):
     assert st["scope"] == {"link": "none", "host": None}
 
 
+def test_a_second_engine_waits_for_the_first_to_let_go(linked, serve, tmp_path):  # noqa: F811
+    """The first may be parking after its app crashed (terminus-4q8)."""
+    s, made = linked
+    other, host = serve(sites_root=str(tmp_path)), {"host": "10.5.2.65"}
+    assert call(s, "POST", "/scope/connect", host)[0] == 200
+    code, body = call(other, "POST", "/scope/connect", host)
+    assert code == 502 and "still parking" in body["error"] and len(made) == 1
+    made[0].fail = SeestarError("no answer")
+    call(s, "POST", "/scope/disconnect", {})
+    assert call(other, "POST", "/scope/connect", host)[0] == 502, "a failed park lets nobody in"
+    made[0].fail = None
+    call(s, "POST", "/scope/disconnect", {})
+    assert call(other, "POST", "/scope/connect", host)[0] == 200
+
+
 def test_a_failed_park_keeps_the_link(linked):
     """Dropping the link would leave the scope open with nothing able to close it."""
     s, made = linked
@@ -388,6 +403,7 @@ def test_a_failed_connect_leaves_nothing_linked(serve, monkeypatch, tmp_path):  
     code, body = call(s, "POST", "/scope/connect", {"host": "10.5.2.65"})
     assert code == 502 and "3 tries" in body["error"]
     assert call(s, "GET", "/state")[1]["scope"] == {"link": "none", "host": None}
+    scopes.claim(str(tmp_path)).close()  # and the telescope is free for another engine
 
 
 def test_status_says_so_when_the_pointing_cannot_be_read():

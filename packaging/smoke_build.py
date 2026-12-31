@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 
@@ -53,7 +54,7 @@ def view(img, az, alt):
 
 
 def consoles():
-    """The titles of the visible console windows, by handle. None but on Windows."""
+    """The titles of the visible console windows, by handle. Windows only."""
     found = {}
     if os.name != "nt":
         return found
@@ -77,7 +78,12 @@ def consoles():
 
 def build(engine, photos):
     """Have a running engine build a site of the photos. Returns its console windows."""
-    hi = json.loads(engine.stdout.readline())
+    timer = threading.Timer(120, engine.kill)  # an engine that never says hello
+    timer.start()
+    hello = engine.stdout.readline()
+    timer.cancel()
+    assert hello, "the engine did not start"
+    hi = json.loads(hello)
 
     def call(path, body=None):
         req = urllib.request.Request(

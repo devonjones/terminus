@@ -116,7 +116,8 @@ typed. Discovery does not cross WSL's NAT, so from WSL type the address.
 The sidecar holds the link (`server/scope.py`). Every motion goes through
 `sweep.Pointer`, Sun-checked at each waypoint. Park first slews to alt 25 toward the up pole (az 0 north, 180 south)
 and then stows. Disconnecting parks first, and a park that fails keeps the
-link. Pointing is read from RA/Dec: in EQ mode the mount's own alt/az is not
+link. A lock file in the sites folder keeps a second engine from linking while
+one left by a crashed app is still parking. Pointing is read from RA/Dec: in EQ mode the mount's own alt/az is not
 trusted. Alpaca cannot open the arm, so the tab says to open it in the
 Seestar app.
 

@@ -120,6 +120,29 @@ def note_parked(root, host):
         log.exception("could not clear the open-telescope note")
 
 
+def claim(root):
+    """Take the telescope for this engine: a locked file in the sites folder, which
+    the system unlocks when it is closed or the engine ends, however it ends. An
+    engine whose app crashed is still parking; a new app's must not slew meanwhile."""
+    fh = open(os.path.join(root, "telescope.lock"), "ab")
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (BlockingIOError, PermissionError) as e:
+        fh.close()
+        raise SeestarError(
+            "terminus is still parking the telescope from the last time it ran; "
+            "try again in a few minutes"
+        ) from e
+    return fh
+
+
 class AlpacaScope:
     link = "alpaca"
 
