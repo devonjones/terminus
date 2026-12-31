@@ -714,6 +714,14 @@ class Pointer:
             for i, p in enumerate(self._route_altaz(rd0, [corner, rd1], PATH_SAMPLES))
         )
 
+    def _one_goto_sep(self, rd0, rd1):
+        """`path_min_sep` for a slew sent as a single goto: 0 if it turns further in RA
+        than MAX_RA_LEG_H, because `path_min_sep` looks at the short way round and near
+        12 h the mount may take the other. Such a slew has to be driven in legs."""
+        sep = self.path_min_sep(rd0, rd1)
+        far = abs(wrap_ra(rd1[0] - rd0[0])) > self.MAX_RA_LEG_H
+        return 0.0 if far and self.sky.sun()[1] >= SUN_SAFE_ALT else sep
+
     def _moving(self):
         try:
             return bool(self.sc.moving())
@@ -879,6 +887,11 @@ class Pointer:
             target = self.sky.altaz_to_radec(az, alt)
             now = self._read_pointing()
             direct = self.path_min_sep(now, target, margin=0.0)
+            needs = self.cone + self.landing_error([target])
+            why = f"a direct slew could pass {direct:.1f} deg from the Sun and needs {needs:.1f}"
+            if direct >= needs:  # it was refused for its length
+                far = abs(wrap_ra(target[0] - now[0]))
+                why = f"a direct slew would turn {far:.1f} h in RA and might go the long way round"
             turned = ""
             if ang_sep(cur[0] * 15.0, cur[1], now[0] * 15.0, now[1]) > ARRIVE_DEG:
                 at = self.sky.radec_to_altaz(*now)
@@ -888,10 +901,7 @@ class Pointer:
                 )
             raise SunGuard(
                 f"no Sun-safe path to ({az:.0f},{alt:.0f}) "
-                f"(a direct slew could pass {direct:.1f} deg from the Sun and needs "
-                f"{self.cone + self.landing_error([target]):.1f}). "
-                + self._what_was_tried()
-                + turned
+                f"({why}). " + self._what_was_tried() + turned
             )
         rd = self.sc.equ_coord()
         return self.sky.radec_to_altaz(*rd) if rd else (az, alt)
@@ -975,10 +985,10 @@ class Pointer:
         """Drive to (az, alt) by the first Sun-safe way there is. False, with nothing
         commanded, if there is none."""
         target = self.sky.altaz_to_radec(az, alt)
-        if self.path_min_sep(cur, target) >= self.cone:
+        if self._one_goto_sep(cur, target) >= self.cone:
             # Every shape is clear, so it does not matter which one the mount
             # picks. One goto is the fastest thing available and it is safe
-            # however the mount chooses to get there.
+            # however the mount chooses to get there, on the short way round in RA.
             self._goto_wait(*target, SETTLE)
         elif (plan := self.plan_route(cur, target)) is not None:
             # Some shape is unsafe, which used to end the attempt. It no longer
@@ -1024,7 +1034,7 @@ class Pointer:
                     cand = self.sky.altaz_to_radec(via_az, via_alt)
                     if abs(cand[1]) > MAX_VIA_DEC:
                         continue
-                    if self.path_min_sep(cur, cand) >= self.cone and self.path_min_sep(
+                    if self._one_goto_sep(cur, cand) >= self.cone and self._one_goto_sep(
                         cand, target
                     ) >= self.cone + self.landing_error([cand]):
                         via = cand

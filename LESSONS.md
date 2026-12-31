@@ -1474,6 +1474,11 @@ Nobody has measured which way the mount moves. Each axis only moves towards its 
 stays in the rectangle between start and target: if the Sun is in it, no single goto is sent; if not,
 its edges come nearest.
 
+**Near 12 h of RA nobody knows which way round the mount goes** (terminus-9ml). The path check
+takes the short way. So with the Sun up a single goto never turns more than `MAX_RA_LEG_H` (6 h);
+further than that is driven in legs. It cost no refusals in 401 simulated slews, only extra gotos.
+Which way it does go has not been measured.
+
 **A tube just outside the cone does not get free by waiting** (terminus-48h). The mount tracks, so its
 distance from the Sun hardly changes: 31.40° became 31.46° in two hours. With the landing margin some
 parks from there had no route and the arm stayed open. `Pointer._turn_away` first steps away to 5°
