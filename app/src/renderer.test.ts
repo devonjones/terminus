@@ -607,6 +607,7 @@ describe("view details", () => {
     await mount(root, api);
     const stage = root.querySelector<HTMLElement>(".disc")!;
     stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 200 }) as DOMRect;
+    stage.setPointerCapture = vi.fn(); // jsdom 31 has its own, which refuses these made-up pointers
     const at = (type: string, x: number, y: number) =>
       stage.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y }));
     at("pointerdown", 100, 0); // top: north
@@ -624,6 +625,7 @@ describe("view details", () => {
     await mount(root, api);
     const stage = root.querySelector<HTMLElement>(".disc")!;
     stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 200 }) as DOMRect;
+    stage.setPointerCapture = vi.fn(); // jsdom 31 has its own, which refuses these made-up pointers
     const at = (type: string, x: number, y: number) =>
       stage.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y }));
     at("pointerdown", 100, 0);
