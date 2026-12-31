@@ -24,12 +24,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import astropy.units as u
 import numpy as np
-from astropy.coordinates import TETE, SkyCoord
-from astropy.time import Time
 
-from .client import SeestarError
+from .client import SeestarError, icrs_to_jnow, jnow_to_icrs
 
 log = logging.getLogger(__name__)
 PORT = 32323
@@ -40,18 +37,6 @@ RETRIES = 3
 # the mount later, after its waypoint's Sun check (LESSONS SAFE-08).
 _RETRYABLE_PUTS = {"connected", "tracking", "abortslew", "startexposure"}
 CLIENT_ID = 7
-
-
-def icrs_to_jnow(ra_h, dec_d, when=None):
-    c = SkyCoord(ra=ra_h * u.hourangle, dec=dec_d * u.deg).transform_to(
-        TETE(obstime=when or Time.now())
-    )
-    return c.ra.hourangle, c.dec.deg
-
-
-def jnow_to_icrs(ra_h, dec_d, when=None):
-    c = SkyCoord(TETE(ra=ra_h * u.hourangle, dec=dec_d * u.deg, obstime=when or Time.now())).icrs
-    return c.ra.hourangle, c.dec.deg
 
 
 def parse_imagebytes(blob):
