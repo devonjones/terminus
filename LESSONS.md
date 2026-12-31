@@ -1457,10 +1457,15 @@ one 5, with the same 30° cone. They had been route shapes nobody had offered, n
 off (`ARRIVE_DEG`), and near a pole that is many degrees of RA: 0.55° at Dec 87 is 11°. If the mount
 then moves Dec first, the whole error comes down to the equator with it. A route planned at 33° from
 the Sun flew at 26° in simulation. So before every leg `point_to` checks the way to the next waypoint
-in every axis order, from the pointing it reads back. That still misses where the leg will *end*, so a
-detour must also clear the cone by `Pointer.landing_error`, which grows with the highest declination
-on the route: 0.85° at the equator, 3.5° at Dec 80. One slew of the six on the ticket stays refused for
-it. Ordinary routes and direct slews do not have that margin (terminus-48h).
+in every axis order, from the pointing it reads back. That still misses where the leg will *end*, so
+every planned path must also clear the cone by `Pointer.landing_error`, which grows with the highest
+declination on the route: 0.85° at the equator, 3.5° at Dec 80. One slew of the six on the ticket stays
+refused for it.
+
+**The start of a slew has no landing error, so do not charge it one** (terminus-48h). With the margin
+taken off the whole path, a tube 30.2° from the Sun is refused every slew, also one straight away from
+it. On a direct slew the margin therefore grows from nothing at the start (`path_min_sep`). With the
+Sun down there is no margin at all: beside a pole it is 180°, which nothing clears.
 
 ---
 

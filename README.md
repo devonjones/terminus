@@ -442,7 +442,8 @@ docker run --user "$(id -u)" -e SEESTAR_HOST=<scope-ip> -e SEESTAR_PEM=/key.pem 
 ## Safety
 
 terminus recomputes the Sun's position for the exact current time and refuses any
-pointing within `sun_cone_deg`. Every slew is broken into small steps, each
+pointing within `sun_cone_deg`, plus room for how far off its target a slew may land
+(about 1°, more near a celestial pole). Every slew is broken into small steps, each
 re-checked, so the tube cannot arc through the Sun between waypoints; a two-hop
 route re-checks clearance after the first leg lands, since a long slew can take
 minutes. Even so: **run it with the scope in shade or well away from the Sun's

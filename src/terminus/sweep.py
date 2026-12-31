@@ -632,9 +632,8 @@ class Pointer:
         shortest of what is left — rather than requiring that ALL shapes be safe,
         which is a test no route has to pass once we are the one driving.
 
-        If none is left, try the detours. They must clear the cone by their
-        `landing_error` as well. The widest berth wins and cost only breaks ties:
-        the mount has refused gotos that were outside our cone (FIRMWARE_SUN_MARGIN).
+        If none is left, try the detours. The widest berth wins and cost only breaks
+        ties: the mount has refused gotos that were outside our cone (FIRMWARE_SUN_MARGIN).
         """
         candidates = list(self.routes(rd0, rd1))
         # The below-horizon corridor, in both directions. It is usually the
@@ -649,7 +648,7 @@ class Pointer:
                 candidates.append((f"corridor/{'cw' if clockwise else 'ccw'}", wps))
         if safe := self._safe_routes(rd0, candidates):
             _sep, cost, name, wps = min(safe, key=lambda t: t[1])
-        elif safe := self._safe_routes(rd0, self.detours(rd0, rd1), self.landing_error):
+        elif safe := self._safe_routes(rd0, self.detours(rd0, rd1)):
             _sep, cost, name, wps = min(safe, key=lambda t: (-round(t[0]), t[1]))
         else:
             return None
@@ -671,40 +670,37 @@ class Pointer:
             return 180.0
         return math.hypot(ARRIVE_DEG, math.degrees(math.asin(off_ra)))
 
-    def _safe_routes(self, rd0, candidates, margin=lambda waypoints: 0.0):
-        """The candidates that keep outside the cone, by `margin(waypoints)`, and
+    def _safe_routes(self, rd0, candidates):
+        """The candidates that keep outside the cone by their `landing_error`, and
         above the mount's floor, as (closest approach to the Sun, cost, name, waypoints)."""
+        sun_up = self.sky.sun()[1] >= SUN_SAFE_ALT
         return [
             (sep, self.route_cost(rd0, wps), name, wps)
             for name, wps in candidates
-            if (sep := self.route_min_sep(rd0, wps)) >= self.cone + margin(wps)
+            if (sep := self.route_min_sep(rd0, wps))
+            >= self.cone + (self.landing_error(wps) if sun_up else 0.0)
             and self.route_min_alt(rd0, wps) >= self.MIN_ALT_DEG - ROUTE_FLOOR_SLACK_DEG
         ]
 
-    def path_min_sep(self, rd0, rd1):
-        """Smallest Sun separation (deg) over every plausible RA/Dec path from
-        rd0 to rd1. Sun position is recomputed now, at call time."""
+    def path_min_sep(self, rd0, rd1, margin=None):
+        """Smallest Sun separation (deg) a goto from rd0 to rd1 can bring, over every
+        plausible RA/Dec path. Sun position is recomputed now, at call time.
+
+        `margin`, by default the `landing_error` of rd1, is taken off because the
+        goto may land that far away. It grows from nothing at rd0, where the mount
+        is known to be: taken off in full there, it would refuse a slew straight
+        away from the Sun to a tube just outside the cone.
+        """
         saz, salt = self.sky.sun()
         if salt < SUN_SAFE_ALT:
             return 180.0  # Sun is set; no path can approach it
-        ra0, dec0 = rd0
-        ra1, dec1 = rd1
-        dra = wrap_ra(ra1 - ra0)
-        worst = 180.0
-        for shape in ("diag", "ra_first", "dec_first"):
-            for i in range(PATH_SAMPLES + 1):
-                t = i / PATH_SAMPLES
-                if shape == "diag":
-                    ra, dec = ra0 + dra * t, dec0 + (dec1 - dec0) * t
-                elif shape == "ra_first":
-                    ra = ra0 + dra * min(1.0, 2 * t)
-                    dec = dec0 + (dec1 - dec0) * max(0.0, 2 * t - 1)
-                else:
-                    dec = dec0 + (dec1 - dec0) * min(1.0, 2 * t)
-                    ra = ra0 + dra * max(0.0, 2 * t - 1)
-                az, alt = self.sky.radec_to_altaz(ra % 24.0, dec)
-                worst = min(worst, ang_sep(az, alt, saz, salt))
-        return worst
+        if margin is None:
+            margin = self.landing_error([rd1])
+        return min(
+            ang_sep(*p, saz, salt) - margin * min(1.0, i / PATH_SAMPLES)
+            for corner in ([], [(rd1[0], rd0[1])], [(rd0[0], rd1[1])])
+            for i, p in enumerate(self._route_altaz(rd0, [*corner, rd1], PATH_SAMPLES))
+        )
 
     def _moving(self):
         try:
@@ -916,10 +912,9 @@ class Pointer:
                     cand = self.sky.altaz_to_radec(via_az, via_alt)
                     if abs(cand[1]) > MAX_VIA_DEC:
                         continue
-                    if (
-                        self.path_min_sep(cur, cand) >= self.cone
-                        and self.path_min_sep(cand, target) >= self.cone
-                    ):
+                    if self.path_min_sep(cur, cand) >= self.cone and self.path_min_sep(
+                        cand, target
+                    ) >= self.cone + self.landing_error([cand]):
                         via = cand
                         break
                 if via:
@@ -950,7 +945,8 @@ class Pointer:
             else:
                 raise SunGuard(
                     f"no Sun-safe path to ({az:.0f},{alt:.0f}) "
-                    f"(direct min sep {self.path_min_sep(cur, target):.1f} deg). "
+                    f"(a direct slew passes {self.path_min_sep(cur, target, margin=0.0):.1f} "
+                    f"deg from it and needs {self.cone + self.landing_error([target]):.1f}). "
                     + self._what_was_tried()
                 )
         rd = self.sc.equ_coord()
@@ -986,7 +982,7 @@ class Pointer:
         here = self.sc.equ_coord()
         if here is None:
             raise PointingUnreadable("cannot read the pointing before the stow; not parking")
-        sep = self.path_min_sep(here, (here[0], -90.0))
+        sep = self.path_min_sep(here, (here[0], -90.0), margin=0.0)  # not a goto
         if sep < self.cone:
             raise SunGuard(
                 f"the stow would pass {sep:.1f} deg from the Sun; not parking. "
