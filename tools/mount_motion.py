@@ -40,6 +40,7 @@ LOWEST = 19.0  # deg: no target nearer the ground, whatever stands around the sc
 CONE, STEP = 30.0, 5.0
 STOP_AFTER_S = 3.0
 STILL_S = 2.5  # this long without motion ends a slew
+ANSWER_S = 30.0  # with the Sun up, a park is planned again after a longer wait than this
 START_S = 8.0  # but a mount gets this long to begin
 SLEW_LIMIT_S = 180.0
 
@@ -113,6 +114,10 @@ class Stopped(Exception):
     """The stop test did what it should."""
 
 
+class WaitedTooLong(Exception):
+    """The Sun is up and has moved on since this step of the park was checked."""
+
+
 class Recorder:
     """The link `Pointer` drives. Every motion passes `allow` first and is logged."""
 
@@ -131,16 +136,21 @@ class Recorder:
                 self.log_file.write(json.dumps({"t": round(time.time(), 3), **entry}) + "\n")
                 self.log_file.flush()
             except OSError as e:
+                with contextlib.suppress(OSError):
+                    self.log_file.close()  # or the end of the run trips over what is unwritten
                 self.log_file, self.log_lost = None, True
                 say(f"      THE LOG CANNOT BE WRITTEN: {e}")
 
     def allow(self, what):
         if self.ask:
+            asked = time.time()
             termios.tcflush(sys.stdin, termios.TCIFLUSH)  # an earlier Enter is not a yes to this
             input(f"    Enter = {what}, Ctrl-C = stop: ")
             sun = self.sky.sun()[1]  # after the wait: nobody knows how long that was
             if sun > SUN_DOWN and not self.parking:  # closing late is better than not closing
                 raise SunGuard(f"the Sun is at altitude {sun:.1f}; it must be under {SUN_DOWN:g}")
+            if sun >= SUN_SAFE_ALT and time.time() - asked > ANSWER_S:
+                raise WaitedTooLong
 
     def goto(self, ra, dec):
         self.n += 1
@@ -176,7 +186,7 @@ class Recorder:
 
         `axes` is the pointing as the mount gave it, of date. The link turns that into
         J2000, where a move of Dec alone looks as if RA ran too."""
-        path, began, still, stop_sent, ran = [], time.time(), time.time(), False, False
+        path, began, still, stop_sent, ran = [], time.time(), time.time(), False, None
         self.sc.goto(ra, dec)
         while True:
             now = time.time()
@@ -188,8 +198,8 @@ class Recorder:
                 here = rd
             last = path[-2:]
             if moving or (len(last) == 2 and ang_sep(*_deg(last[0]), *_deg(last[1])) > 0.05):
-                still, ran = now, True
-            if self.stop_after and not stop_sent and now - began >= self.stop_after:
+                still, ran = now, ran or now  # when it began to move
+            if self.stop_after and ran and not stop_sent and now - ran >= self.stop_after:
                 self.sc.abort()
                 self.log(event="abort", n=self.n)
                 stop_sent = True
@@ -330,7 +340,7 @@ def finish(link, sky):
         except KeyboardInterrupt:
             stop(link)
             if again:
-                say("The arm is still open. Ctrl-C again leaves it open.")
+                say("The arm may still be open. Ctrl-C again leaves it so.")
     return _still_open(link)
 
 
@@ -343,6 +353,9 @@ def _park(link, sky):
             time.sleep(1.0 if link.ask else 0.0)
             if not is_stowed(link.equ_coord()):
                 raise PointingError("the mount no longer reads as closed")
+    except WaitedTooLong:
+        say("      The Sun has moved on while this waited. Planning the park again.")
+        return _park(link, sky)
     except EOFError:  # the terminal is gone: nobody can answer
         stop(link)
     except Exception as e:  # any failure must end in the line about the arm
@@ -357,11 +370,11 @@ def _park(link, sky):
 
 
 def _still_open(link):
-    say("THE ARM IS NOT CLOSED.")
+    say("THE ARM IS NOT CLOSED, as far as this script knows. Look at it. If it is open:")
     if link.sky.sun()[1] < SUN_SAFE_ALT:
-        say("Close it in the Seestar app before the Sun comes up.")
+        say("close it in the Seestar app before the Sun comes up.")
     else:
-        say("The Sun is up: cover the lens first, then close it in the Seestar app.")
+        say("the Sun is up, so cover the lens first, then close it in the Seestar app.")
     return False
 
 

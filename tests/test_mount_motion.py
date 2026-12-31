@@ -261,3 +261,46 @@ def test_ctrl_c_at_the_park_offers_it_once_more(night, capsys, times, parks):
     assert night.go(mount) == (0 if parks else 1)
     assert mount.parks == parks
     assert ("THE ARM IS CLOSED" if parks else "THE ARM IS NOT CLOSED") in capsys.readouterr().out
+
+
+def test_a_park_in_daylight_is_planned_again_after_a_long_wait(night, capsys, monkeypatch):
+    planned = []
+    park = mm.Pointer.park
+    monkeypatch.setattr(mm.Pointer, "park", lambda self: planned.append(1) or park(self))
+    monkeypatch.setattr(Sky, "sun", lambda self, when=None: (180.0, night.sun))
+
+    def answer(n):
+        if n == 2:
+            night.sun = 20.0  # in the south: clear of the park, which goes north
+        if n == 3:
+            night.clock.now += 3600.0  # the first question of the park
+        return ""
+
+    night.answer = answer
+    mount = Mount(night.clock)
+    mount.start = (6.0, 80.0)
+    night.go(mount)
+    out = capsys.readouterr().out
+    assert "it must be under -10" in out and "Planning the park again" in out
+    assert len(planned) == 3, "in the dry plan, before the wait and after it"
+
+
+def test_a_mount_that_never_moves_does_not_pass_the_stop_test(night, capsys):
+    mount = Mount(night.clock)
+    goto = mount.goto
+
+    def stuck(ra, dec):
+        if len(mount.gotos) != 1:
+            return goto(ra, dec)
+        mount.gotos.append((ra, dec))
+
+    mount.goto = stuck
+    night.go(mount)
+    out = capsys.readouterr().out
+    assert "stopping works" not in out and "never moved" in out
+
+
+def test_a_lost_log_does_not_trip_the_end_of_the_run(night, capsys, tmp_path):
+    (tmp_path / "now").symlink_to("/dev/full")
+    assert night.go(Mount(night.clock)) == 0
+    assert capsys.readouterr().out.rstrip().splitlines()[-1].startswith("Log:")
