@@ -74,6 +74,10 @@ jobs:
         run: |
           uv sync --no-dev
           npm ci --prefix app
+      # npm ci leaves Electron's program out: it downloads on first use.
+      - name: Install Electron
+        working-directory: app
+        run: npx --no install-electron
       - name: Build
         working-directory: app
         run: npm run build
