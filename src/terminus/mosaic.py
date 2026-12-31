@@ -75,6 +75,24 @@ def require_hugin():
         )
 
 
+def _hugin_path(path):
+    """Hugin's Windows tools open files through the ANSI code page, so a folder
+    outside it (a non-Latin user name) is handed over by its 8.3 name.
+
+    shortcut: a photo whose own name is outside the code page, or a drive with
+    8.3 names turned off, still fails; stage under ASCII names if that bites.
+    """
+    if os.name != "nt" or path.isascii() or not os.path.isabs(path):
+        return path
+    import ctypes
+
+    folder, name = os.path.split(path)
+    short = ctypes.create_unicode_buffer(32768)
+    if not ctypes.windll.kernel32.GetShortPathNameW(folder, short, len(short)):
+        return path
+    return os.path.join(short.value, name)
+
+
 def _run(cmd, cwd=None, on_line=None):
     """Run a Hugin tool. `on_line`, if given, sees each line of its output as it
     is printed (stderr folded in), so a watcher can follow a long cpfind."""
@@ -82,7 +100,7 @@ def _run(cmd, cwd=None, on_line=None):
     if tool is None and HUGIN_BIN is not None:
         # Never fall back to PATH: the app must run the Hugin it ships.
         raise MosaicError(f"{cmd[0]} is missing from {HUGIN_BIN}")
-    cmd = [tool or cmd[0], *cmd[1:]]
+    cmd = [_hugin_path(a) for a in (tool or cmd[0], *cmd[1:])]
     try:
         if on_line is None:
             p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace")

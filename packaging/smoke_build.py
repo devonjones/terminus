@@ -7,6 +7,7 @@ overlapping views of one made-up scene into a panorama and a horizon.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -60,7 +61,9 @@ def main(engine, hugin=None):
             Image.fromarray(view(img, az, 0)).save(path, quality=95, exif=exif)
         cmd = [os.path.abspath(engine), "--pipeline", site]
         if hugin:
-            cmd += ["--hugin", os.path.abspath(hugin)]
+            # Beside the site: the app installs under the same user folder.
+            tools = shutil.copytree(os.path.dirname(os.path.abspath(hugin)), site + " hugin")
+            cmd += ["--hugin", os.path.join(tools, "bin")]
         # The engine exits when its stdin closes, so hold the pipe open.
         with subprocess.Popen(cmd, stdin=subprocess.PIPE) as p:
             try:
