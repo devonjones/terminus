@@ -1530,7 +1530,7 @@ def test_cli_saves_the_partial_mask_and_still_fails(tmp_path):
         },
     }
     args = SimpleNamespace(
-        dry_run=True, out=str(out), frames=None, az_start=0, az_end=350, no_export=True
+        dry_run=False, out=str(out), frames=None, az_start=0, az_end=350, no_export=True
     )
 
     with patch.object(cli, "run_sweep", side_effect=err):
@@ -1663,7 +1663,7 @@ def test_a_pointing_error_without_a_sweep_behind_it_still_saves_and_exits():
     sc = MagicMock()
     sc.is_eq_mode.return_value = True
     args = SimpleNamespace(
-        dry_run=True, out=None, frames=None, az_start=0, az_end=350, no_export=True
+        dry_run=False, out=None, frames=None, az_start=0, az_end=350, no_export=True
     )
     cfg = {
         "site": {"lat": 39.79, "lon": -104.89},
@@ -1821,7 +1821,7 @@ def test_an_aborted_sweep_still_exports(tmp_path):
         },
     }
     args = SimpleNamespace(
-        dry_run=True, out=str(out), frames=None, az_start=0, az_end=350, no_export=False
+        dry_run=False, out=str(out), frames=None, az_start=0, az_end=350, no_export=False
     )
     with patch.object(cli, "run_sweep", side_effect=err):
         with pytest.raises(SystemExit) as info:
@@ -3405,7 +3405,7 @@ def test_an_explicit_sweep_merges_rather_than_replaces(tmp_path, monkeypatch):
                   "clear_thresh": 0.6},
     }  # fmt: skip
     args = SimpleNamespace(
-        dry_run=True, out=str(out), frames=None, az_start=0, az_end=350,
+        dry_run=False, out=str(out), frames=None, az_start=0, az_end=350,
         no_export=True, azimuths="90,270",
     )  # fmt: skip
 
@@ -3438,7 +3438,7 @@ def test_a_full_sweep_still_replaces(tmp_path):
                   "clear_thresh": 0.6},
     }  # fmt: skip
     args = SimpleNamespace(
-        dry_run=True, out=str(out), frames=None, az_start=0, az_end=350,
+        dry_run=False, out=str(out), frames=None, az_start=0, az_end=350,
         no_export=True, azimuths=None,
     )  # fmt: skip
     with patch.object(cli, "run_sweep", return_value=({45: (12.0, "tree")}, [], {})):
@@ -3483,6 +3483,27 @@ def test_a_replaced_mask_is_kept_every_time(tmp_path, monkeypatch, capsys, end):
     assert len(kept) == 3 and sorted(load_columns(str(out))[1]) == [90]
     assert [p.read_text() for p in kept].count(good) == 1
     assert all(p.name in said for p in [max(kept, key=lambda p: (len(p.name), p.name))])
+
+
+@pytest.mark.parametrize("azimuths", [None, "90,270"])
+def test_a_dry_run_writes_nothing(tmp_path, monkeypatch, azimuths):
+    """It wrote made-up "open, alt 0" columns over a good mask."""
+    from unittest.mock import MagicMock
+
+    from terminus import cli
+    from terminus.config import SWEEP_DEFAULTS
+
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "h.yaml"
+    args = _sweep_args(out, azimuths)
+    args.dry_run = True
+    cfg = {"site": _SWEEP_CFG["site"], "sweep": dict(SWEEP_DEFAULTS)}
+    cli.cmd_sweep(MagicMock(min_alt_deg=0.0, escape_floor_deg=0.0), cfg, args)
+    assert list(tmp_path.iterdir()) == []
+    write_mask(str(out), {0: (10.0, "tree")}, [], _SWEEP_CFG["site"])
+    good = out.read_text()
+    cli.cmd_sweep(MagicMock(min_alt_deg=0.0, escape_floor_deg=0.0), cfg, args)
+    assert out.read_text() == good and list(tmp_path.iterdir()) == [out]
 
 
 def test_a_file_that_is_no_mask_is_kept_too(tmp_path, capsys):
@@ -3544,7 +3565,6 @@ def test_a_sweep_that_measures_nothing_keeps_the_mask_there_was(tmp_path, monkey
     sc.is_eq_mode.return_value = True
     sc.capture_rgb.side_effect = OSError("no frame")
     args = _sweep_args(out)
-    args.dry_run = False
     if what == "a range behind the Sun":
         sun = int(Sky(39.79, -104.89).sun()[0])
         args.az_start, args.az_end = sun - 10, sun + 10
@@ -3631,7 +3651,7 @@ def _sweep_args(out, azimuths=None):
     from types import SimpleNamespace
 
     return SimpleNamespace(
-        dry_run=True, out=str(out), frames=None, az_start=0, az_end=350,
+        dry_run=False, out=str(out), frames=None, az_start=0, az_end=350,
         no_export=True, azimuths=azimuths, stop_above_sun_alt=None,
     )  # fmt: skip
 
@@ -3760,7 +3780,7 @@ def test_a_truncated_sweep_is_visible_in_the_file_and_the_exit_code(tmp_path):
 
     def args(out, azimuths=None):
         return SimpleNamespace(
-            dry_run=True, out=str(out), frames=None, az_start=0, az_end=350,
+            dry_run=False, out=str(out), frames=None, az_start=0, az_end=350,
             no_export=True, azimuths=azimuths, stop_above_sun_alt=-12.0,
         )  # fmt: skip
 

@@ -539,23 +539,25 @@ def cmd_sweep(sc, cfg, args):
         # `partial` is None when the failure happened before any sweep state
         # existed — a goto that never arrived, raised from inside the slew.
         mask, skipped, profiles = e.partial or ({}, [], {})
-    if not args.dry_run:
-        try:
-            sc.stop_view()
-        except (OSError, SeestarError) as e:
-            # Never let this skip the save below. A scenery view left running is
-            # the documented precondition for the frozen-RTSP failure, so it is
-            # worth attempting and worth reporting — but the measurement matters
-            # more.
-            #
-            # BOTH types are needed. stop_view goes through client.call, which
-            # reconnects on a dropped socket; that path raises OSError from the
-            # socket itself but SeestarError when re-authentication fails or the
-            # re-entrancy guard trips. Catching only OSError left the second one
-            # skipping write_mask — the same bug one exception class over, and it
-            # would also have exited 1 rather than the 2 that means "abandoned
-            # but saved".
-            print(f"warning: could not stop the view ({e})", file=sys.stderr)
+    if args.dry_run:
+        print("dry run: nothing was measured and nothing is written")
+        return
+    try:
+        sc.stop_view()
+    except (OSError, SeestarError) as e:
+        # Never let this skip the save below. A scenery view left running is
+        # the documented precondition for the frozen-RTSP failure, so it is
+        # worth attempting and worth reporting — but the measurement matters
+        # more.
+        #
+        # BOTH types are needed. stop_view goes through client.call, which
+        # reconnects on a dropped socket; that path raises OSError from the
+        # socket itself but SeestarError when re-authentication fails or the
+        # re-entrancy guard trips. Catching only OSError left the second one
+        # skipping write_mask — the same bug one exception class over, and it
+        # would also have exited 1 rather than the 2 that means "abandoned
+        # but saved".
+        print(f"warning: could not stop the view ({e})", file=sys.stderr)
     stopped_early = bool(getattr(should_stop, "fired", False))
     if not mask and aborted is None and not stopped_early:
         why = "the lines above say why" if skipped else "there is none in the range asked for"
