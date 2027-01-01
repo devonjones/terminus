@@ -255,6 +255,7 @@ class Pointer:
 
     def __init__(self, sc, sky, cone, slew_step, dry=False, in_sun=True):
         self.in_sun = in_sun
+        self._swing = (None, None)  # _sun_swing's last answer
         self.notice = None  # what the last point_to did beyond what was asked, for the user
         self.sc, self.sky, self.cone, self.slew_step, self.dry = sc, sky, cone, slew_step, dry
         # A link that knows its mount's limits declares them (alpaca.Alpaca).
@@ -279,20 +280,36 @@ class Pointer:
 
     SUN_ROOM_MIN = 5.0  # how long a goto may take, for what the ban's edge moves meanwhile
 
-    def _clearance(self, az, alt, saz, salt):
-        """`sun_clearance`, in direct sun the least of now and the next SUN_ROOM_MIN: under a
-        high Sun its azimuth, and the ban with it, turns by degrees during one slew."""
+    def _clearance(self, az, alt, saz, salt, room=1.0):
+        """`sun_clearance`, in direct sun the least of now and the next SUN_ROOM_MIN (or the
+        part `room` of it): under a high Sun its azimuth, and the ban with it, turns by
+        degrees during one slew."""
         if not self.in_sun:
             return sun_clearance(az, alt, saz, salt, self.cone, False)
-        lat, a = math.radians(self.sky.loc.lat.deg), math.radians(saz)
-        per_min = 0.25 * (
-            math.sin(lat) - math.cos(lat) * math.tan(math.radians(min(salt, 89.9))) * math.cos(a)
-        )
-        turn = max(-180.0, min(180.0, per_min * self.SUN_ROOM_MIN))
-        n = math.ceil(abs(turn) / 30.0) or 1
-        return min(
-            sun_clearance(az, alt, saz + turn * k / n, salt, self.cone, True) for k in range(n + 1)
-        )
+        least, most = self._sun_swing(saz, salt)
+        k = math.ceil(room * (len(least) - 1))
+        # The worst of a whole swing is where the Sun comes nearest the azimuth asked about.
+        mid = (least[k] + most[k]) / 2.0
+        turn = min(max(mid + wrap180(az - saz - mid), least[k]), most[k])
+        return min(sun_clearance(az, alt, saz + t, salt, self.cone, True) for t in {0.0, turn})
+
+    def _sun_swing(self, saz, salt):
+        """How far the Sun's azimuth turns to either side by each of the next half minutes:
+        (least, most), in degrees. By hour angle, because near the zenith it swings round
+        in moments, which no rate at the start foretells."""
+        if self._swing[0] != (saz, salt):
+            lat, a, h = np.radians([self.sky.loc.lat.deg, saz, salt])
+            sin, cos = np.sin(lat), np.cos(lat)
+            east, north, up = np.cos(h) * np.sin(a), np.cos(h) * np.cos(a), np.sin(h)
+            along, out = north * cos + up * sin, up * cos - north * sin  # the sky's axis
+            minutes = np.linspace(0.0, self.SUN_ROOM_MIN, 11)
+            ha = np.arctan2(-east, out) + np.radians(minutes / 4.0)
+            r = np.hypot(east, out)
+            az = np.degrees(np.arctan2(-r * np.sin(ha), along * cos - r * np.cos(ha) * sin))
+            turned = np.concatenate([[0.0], np.cumsum(wrap180(np.diff(az)))])
+            swing = np.minimum.accumulate(turned), np.maximum.accumulate(turned)
+            self._swing = (saz, salt), tuple(side.tolist() for side in swing)
+        return self._swing[1]
 
     BY_HAND = (
         "The arm is still open. Cover the telescope, or turn it away from the Sun by hand. "
@@ -343,13 +360,17 @@ class Pointer:
 
     def _turn_out(self, at):
         az, alt = self.sky.radec_to_altaz(*at)
-        there = f"{IN_SUN_RULE} may move, and the tube is there, at ({az:.0f},{alt:.0f})"
+        there = (
+            f"{IN_SUN_RULE} may move, and the tube is there or soon will be: ({az:.0f},{alt:.0f})"
+        )
         for taken in range(self.MAX_LEAVING_STEPS):
             cur = self._read_pointing()
             if ang_sep(cur[0] * 15.0, cur[1], at[0] * 15.0, at[1]) > 2 * ARRIVE_DEG:
                 raise SunGuard("the mount is not where it was sent")
             plan = self._plan_leaving(cur)
             if plan is None:
+                if not taken and self._inside_ban() is None:
+                    return  # the ban only comes near: an ordinary slew may still get away from it
                 begun = "" if taken else f"not moving: {there}. "
                 raise SunGuard(f"{begun}No way out surely leads away from the Sun")
             if not plan:
@@ -385,7 +406,7 @@ class Pointer:
         here = self.sky.radec_to_altaz(*rd)
         suns = [self.sky.sun(), self.sky.sun(_now() + datetime.timedelta(minutes=10))]
         was = [ang_sep(*here, *sun) for sun in suns]
-        return lambda az, alt: min(
+        return lambda az, alt, room=1.0: min(
             ang_sep(az, alt, *sun) - w for sun, w in zip(suns, was, strict=True)
         )
 
@@ -711,6 +732,22 @@ class Pointer:
         az, alt = self.sky.radec_to_altaz(np.concatenate(ras) % 24.0, np.concatenate(decs))
         return zip(az.tolist(), alt.tolist(), strict=True)
 
+    @staticmethod
+    def _sun_room(gone):
+        """The part of SUN_ROOM_MIN that may have passed once the axes have turned `gone`
+        degrees. It grows from nothing, so that a tube the ban is catching up with can still
+        get away, and is whole after 30: a mount far slower than any, at 6 deg a minute."""
+        return np.minimum(1.0, np.asarray(gone) / 30.0).tolist()
+
+    def _route_gone(self, rd0, waypoints, samples):
+        """How many degrees the axes have turned at each point of `_route_altaz`."""
+        gone, out, t = 0.0, [], np.arange(samples + 1) / samples
+        for a, b in itertools.pairwise([rd0, *waypoints]):
+            leg = self.route_cost(a, [b])
+            out.append(gone + leg * t)
+            gone += leg
+        return np.concatenate(out)
+
     def route_min_sep(self, rd0, waypoints, samples=PATH_SAMPLES):
         """Smallest Sun separation along an explicit route. Sun read at call time.
 
@@ -730,7 +767,12 @@ class Pointer:
         if salt < SUN_SAFE_ALT:
             return 180.0
         return min(
-            self._clearance(*p, saz, salt) for p in self._route_altaz(rd0, waypoints, samples)
+            self._clearance(*p, saz, salt, room)
+            for p, room in zip(
+                self._route_altaz(rd0, waypoints, samples),
+                self._sun_room(self._route_gone(rd0, waypoints, samples)),
+                strict=True,
+            )
         )
 
     def route_min_alt(self, rd0, waypoints, samples=PATH_SAMPLES):
@@ -836,9 +878,15 @@ class Pointer:
         if self._over_sun(rd0, rd1, self.sky.altaz_to_radec(saz, salt)):
             return 0.0
         return min(
-            self._clearance(*p, saz, salt) - margin * min(1.0, i / PATH_SAMPLES)
+            self._clearance(*p, saz, salt, room) - margin * min(1.0, i / PATH_SAMPLES)
             for corner in ((rd1[0], rd0[1]), (rd0[0], rd1[1]))
-            for i, p in enumerate(self._route_altaz(rd0, [corner, rd1], PATH_SAMPLES))
+            for i, (p, room) in enumerate(
+                zip(
+                    self._route_altaz(rd0, [corner, rd1], PATH_SAMPLES),
+                    self._sun_room(self._route_gone(rd0, [corner, rd1], PATH_SAMPLES)),
+                    strict=True,
+                )
+            )
         )
 
     @staticmethod
@@ -1101,11 +1149,12 @@ class Pointer:
         sun = self.sky.sun()
         measure = self._gain_from(cur) if leaving else None
         least, samples = self.cone, 5
+        step = max(1.0, float(self.slew_step))
         if leaving:
             off = ang_sep(*self.sky.radec_to_altaz(*cur), *sun)
             least = -min(ARRIVE_DEG, off / 4.0)
-            samples = 5 if off > 15.0 else 30  # close by, the way past the Sun is short
-        step = max(1.0, float(self.slew_step))
+            # Close by, the way past the Sun is short.
+            samples = max(5, math.ceil(step if off > 3.0 * step else 6.0 * step))
         # Landings are ARRIVE_DEG off; a tube already lower than that may stay as low.
         floor = min(self.MIN_ALT_DEG - ARRIVE_DEG, self.sky.radec_to_altaz(*cur)[1]) - 0.01
         found, tries = [], []
@@ -1131,7 +1180,7 @@ class Pointer:
         can pass the Sun on the way, the nearest it can end, and the lowest it can go.
         Or the least of another `measure` of az and alt, for the first two."""
         sun = self.sky.sun()
-        measure = measure or (lambda az, alt: self._clearance(az, alt, *sun))
+        measure = measure or (lambda az, alt, room=1.0: self._clearance(az, alt, *sun, room))
         off = np.radians(np.arange(0, 360, 30))
         ra = (rd1[0] + ARRIVE_DEG * np.sin(off) / math.cos(math.radians(rd1[1])) / 15.0) % 24.0
         dec = rd1[1] + ARRIVE_DEG * np.cos(off)
@@ -1141,7 +1190,14 @@ class Pointer:
             p for r, d in zip(ra, dec, strict=True) for p in ((r, rd0[1]), (r, d), (rd0[0], d), rd0)
         ]
         path = list(self._route_altaz(rd0, edges, samples))
-        way, low = min(measure(*p) for p in path), min(alt for _az, alt in path)
+        t = np.arange(samples + 1) / samples
+        gone = []  # how far from rd0 each point of `path` is, for _sun_room
+        for r, d in zip(ra, dec, strict=True):
+            a, b = abs(wrap_ra(r - rd0[0])) * 15.0, abs(d - rd0[1])
+            gone += [a * t, a + b * t, b + a * (1.0 - t), b * (1.0 - t)]
+        room = self._sun_room(np.concatenate(gone))
+        way = min(measure(*p, k) for p, k in zip(path, room, strict=True))
+        low = min(alt for _az, alt in path)
         sun_rd = self.sky.altaz_to_radec(*sun)
         if any(self._over_sun(rd0, end, sun_rd) for end in zip(ra, dec, strict=True)):
             way = -180.0  # the edges can look clear when the Sun is between them

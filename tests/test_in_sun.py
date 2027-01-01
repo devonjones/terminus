@@ -183,15 +183,30 @@ def test_turning_away_outside_the_ban_goes_further_from_it(monkeypatch):
     """`_turn_away`, when a tube near the edge has no way to its target."""
     ptr = _in_sun(monkeypatch, 96, 30)
     flown = _record_flight(monkeypatch, ptr)
-    clear = [ptr._clearance(*ptr.sky.radec_to_altaz(*ptr.sc.rd), *ptr.sky.sun())]
-    monkeypatch.setattr(ptr, "_slew", lambda *a: False)
-    target = (_az(ptr, 180), 30.0)
-    monkeypatch.setattr(ptr, "TURN_AWAY_STEPS", 3)
-    ptr._turn_away(*target)
+    assert ptr._turn_away(_az(ptr, 180), 30.0) is True
     clear = [ptr._clearance(*ptr.sky.radec_to_altaz(*rd), *ptr.sky.sun()) for rd in flown]
     assert len(clear) > 1 and all(b > a for a, b in zip(clear, clear[1:], strict=False))
     sun = ptr.sky.sun()[0]
     assert min(_off(az, sun).min() for az, _alt in _flown_paths(ptr.sky, flown)) >= 90
+
+
+@pytest.mark.parametrize("way, gain, goes", [(31, 1, True), (29, 1, False), (31, 0, False)])
+def test_no_step_away_through_the_ban_or_without_gain(monkeypatch, way, gain, goes):
+    ptr = _in_sun(monkeypatch, 92, 30)
+    sep = ptr._clearance(*ptr.sky.radec_to_altaz(*ptr.sc.rd), *ptr.sky.sun())
+    monkeypatch.setattr(ptr, "_worst_landing", lambda *a: (way, sep + gain, 30.0))
+    monkeypatch.setattr(ptr, "TURN_AWAY_STEPS", 1)
+    ptr._turn_away(_az(ptr, 180), 30.0)
+    assert bool(ptr.sc.gotos) is goes
+
+
+def test_of_the_steps_away_the_one_that_gains_most_is_taken(monkeypatch):
+    ptr = _in_sun(monkeypatch, 92, 30)
+    dec = ptr.sc.rd[1]
+    monkeypatch.setattr(ptr, "_worst_landing", lambda rd0, rd1, *a: (31, 90 + rd1[1], 30.0))
+    monkeypatch.setattr(ptr, "TURN_AWAY_STEPS", 1)
+    ptr._turn_away(_az(ptr, 180), 30.0)
+    assert ptr.sc.gotos[0][1] == pytest.approx(dec + 5)
 
 
 def test_turning_away_stops_when_the_mount_is_not_where_it_was_sent(monkeypatch):
@@ -274,9 +289,73 @@ def test_a_slew_leaves_room_for_the_ban_to_move_with_the_sun(monkeypatch):
     assert ptr._clearance(ahead, 10, *sun) == pytest.approx(
         sun_clearance(ahead, 10, *later, ptr.cone, True), abs=0.5
     )
-    rd = ptr.sky.altaz_to_radec(ahead, 10)
-    ptr.sc.rd = tuple(map(float, rd))
-    assert ptr._inside_ban() is None and ptr._inside_ban(soon=True)
+    ptr.sc.rd = tuple(map(float, ptr.sky.altaz_to_radec(ahead, 30)))
+    assert ptr._inside_ban() is None
+    ptr._leave_ban()
+    assert ptr.sc.gotos  # turned away before the ban is there
+
+
+@pytest.mark.parametrize("off, alt", [(91.5, 10), (92.5, 3), (93.5, 3)])
+def test_a_tube_the_ban_is_catching_up_with_can_still_slew_away(monkeypatch, off, alt):
+    """Low under a high Sun no turn surely gains on it, but the tube is outside the ban."""
+    ptr = _in_sun(monkeypatch, off, alt, NOON)
+    assert ptr._inside_ban() is None and ptr._plan_leaving(ptr.sc.rd) is None
+    flown = _record_flight(monkeypatch, ptr)
+    az, _alt = ptr.point_to(_az(ptr, 180), 40.0)
+    assert _off(az, _az(ptr, 180)) < 2  # the target is beside the pole
+    assert min(_off(a, ptr.sky.sun()[0]).min() for a, _alt in _flown_paths(ptr.sky, flown)) >= 90
+
+
+@pytest.mark.parametrize(
+    "when, lat", [(NOON, 40.0), (NOON, 23.45), (NOON, 23.3), ("2026-12-21T17:00:00Z", -34.0)]
+)
+def test_the_suns_swing_is_the_real_one(monkeypatch, when, lat):
+    """Also as it passes the zenith, where its azimuth turns half round in minutes."""
+    monkeypatch.setattr(sweep, "_now", lambda: Time(when))
+    sky = sweep.Sky(lat, -105.0)
+    least, most = Pointer(None, sky, 30.0, 5.0)._sun_swing(*sky.sun())
+    az = [sky.sun(Time(when) + m * u.min)[0] for m in np.linspace(0, 5, 11)]
+    turned = np.append(0.0, np.cumsum(sweep.wrap180(np.diff(az))))
+    assert (least[-1], most[-1]) == pytest.approx((turned.min(), turned.max()), abs=0.3)
+
+
+@pytest.mark.parametrize("slew_step", [5.0, 20.0])
+def test_close_to_the_sun_a_step_loses_a_quarter_at_most(monkeypatch, slew_step):
+    """Judged on a grid over all the rectangle a step may cross, for every landing."""
+    ptr = _in_sun(monkeypatch, 60, 42)
+    ptr.slew_step = slew_step
+    sun = np.array(ptr.sky.altaz_to_radec(*ptr.sky.sun()), float)
+    cos = np.cos(np.radians(sun[1]))
+    went, grid = 0, np.linspace(0, 1, 301)
+    for away in (0.4, 0.8, 1.6):
+        for turn in np.radians(np.arange(10, 360, 60)):
+            x, y = away * np.sin(turn), away * np.cos(turn)
+            to = ptr._step_away((sun[0] + x / cos / 15, sun[1] + y), 0.0, leaving=True)
+            if to is None:
+                continue
+            went += 1
+            for land in np.radians(np.arange(0, 360, 30)):
+                end_x = sweep.wrap_ra(to[0] - sun[0]) * 15 * cos + 0.6 * np.sin(land)
+                end_y = to[1] - sun[1] + 0.6 * np.cos(land)
+                # Flat is near enough: what counts is within 3 deg of the Sun.
+                near = np.hypot(
+                    (x + (end_x - x) * grid)[:, None], (y + (end_y - y) * grid)[None, :]
+                ).min()
+                assert near >= away - min(0.6, away / 4) - 0.05, (away, turn, to)
+    assert went
+
+
+def test_a_gain_on_the_sun_must_last(monkeypatch):
+    """Counted against the Sun 10 minutes on too: one that it eats up is no gain."""
+    ptr = _in_sun(monkeypatch, 60, 42)
+    now, later = ptr.sky.sun(), ptr.sky.sun(Time(AFTERNOON) + 10 * u.min)
+    here = (now[0] + 60, 42.0)
+    gain = ptr._gain_from(ptr.sky.altaz_to_radec(*here))
+    gains = [ang_sep(*here, *sun) for sun in (now, later)]
+    for to in ((here[0] + 5, 42.0), (here[0], 47.0), (here[0], 37.0)):
+        each = [ang_sep(*to, *sun) - g for sun, g in zip((now, later), gains, strict=True)]
+        assert gain(*to) == pytest.approx(min(each), abs=0.01)
+    assert each[1] < each[0] - 0.05 or each[0] < each[1] - 0.05
 
 
 def test_only_a_person_says_shade(monkeypatch, tmp_path):
