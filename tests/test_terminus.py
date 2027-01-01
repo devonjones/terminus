@@ -3480,9 +3480,28 @@ def test_a_sweep_that_measures_nothing_keeps_the_mask_there_was(tmp_path, monkey
         assert out.read_text() == "good" if there else not out.exists()
 
 
+@pytest.mark.parametrize("azimuths", [None, "90,270"])
+@pytest.mark.parametrize("skipped, why", [([90], "lines above"), ([], "none in the range")])
+def test_nothing_measured_says_why_and_touches_nothing(
+    tmp_path, monkeypatch, skipped, why, azimuths
+):
+    from unittest.mock import MagicMock
+
+    from terminus import SeestarError, cli
+
+    monkeypatch.setattr(cli, "run_sweep", lambda *a, **k: ({}, skipped, {90: [(0, 1)]}))
+    out = tmp_path / "h.yaml"
+    write_mask(str(out), {0: (10.0, "tree")}, [], _SWEEP_CFG["site"])
+    good = out.read_text()
+    with pytest.raises(SeestarError, match=why):
+        cli.cmd_sweep(MagicMock(), _SWEEP_CFG, _sweep_args(out, azimuths))
+    assert out.read_text() == good and list(tmp_path.iterdir()) == [out]
+
+
+@pytest.mark.parametrize("azimuths", [None, "90,270"])
 @pytest.mark.parametrize("fired, code", [(False, 2), (True, 3)])
 def test_a_sweep_cut_short_before_any_column_keeps_the_mask_there_was(
-    tmp_path, monkeypatch, capsys, fired, code
+    tmp_path, monkeypatch, capsys, fired, code, azimuths
 ):
     from types import SimpleNamespace
     from unittest.mock import MagicMock
@@ -3492,16 +3511,18 @@ def test_a_sweep_cut_short_before_any_column_keeps_the_mask_there_was(
 
     def run_sweep(*args, **kwargs):
         if fired:
-            return {}, [], {}
+            return {}, [], {90: [(0, 1)]}
         raise PointingError("the mount is not tracking commands")
 
     monkeypatch.setattr(cli, "run_sweep", run_sweep)
     monkeypatch.setattr(cli, "_sun_deadline", lambda *a: SimpleNamespace(fired=fired))
     out = tmp_path / "h.yaml"
-    out.write_text("good")
+    write_mask(str(out), {0: (10.0, "tree")}, [], _SWEEP_CFG["site"])
+    good = out.read_text()
     with pytest.raises(SystemExit) as e:
-        cli.cmd_sweep(MagicMock(), _SWEEP_CFG, _sweep_args(out))
-    assert e.value.code == code and out.read_text() == "good"
+        cli.cmd_sweep(MagicMock(), _SWEEP_CFG, _sweep_args(out, azimuths))
+    assert e.value.code == code and out.read_text() == good
+    assert list(tmp_path.iterdir()) == [out], "the profiles of the old mask stay too"
     said = capsys.readouterr().err
     assert ("window closed" if fired else "not tracking commands") in said and "kept the" in said
 

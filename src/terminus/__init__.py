@@ -148,7 +148,8 @@ __all__ = [
 
 def measure_horizon(config_path="config.toml", az_start=0, az_end=350, out="horizon_mask.yaml"):
     """High-level convenience: connect, sweep, write the mask, export. Returns
-    (mask, skipped). For scripted/one-shot use; the CLI wraps the same flow."""
+    (mask, skipped). For scripted/one-shot use; the CLI wraps the same flow.
+    Raises SeestarError, and writes nothing, if no column could be measured."""
     import os
 
     from .export import default_meta

@@ -552,6 +552,14 @@ def cmd_sweep(sc, cfg, args):
             # would also have exited 1 rather than the 2 that means "abandoned
             # but saved".
             print(f"warning: could not stop the view ({e})", file=sys.stderr)
+    stopped_early = bool(getattr(should_stop, "fired", False))
+    if not mask and aborted is None and not stopped_early:
+        why = "the lines above say why" if skipped else "there is none in the range asked for"
+        raise SeestarError(f"no column could be measured ({why}); {out} was not written")
+    if not mask and os.path.exists(out):
+        why = aborted or "the observing window closed"
+        print(f"\nNOTHING WAS MEASURED: {why}\nkept the {out} there was", file=sys.stderr)
+        raise SystemExit(2 if aborted is not None else 3)
     if profiles:
         prof_path = os.path.splitext(out)[0] + "_profiles.json"
         with open(prof_path, "w") as f:
@@ -565,7 +573,6 @@ def cmd_sweep(sc, cfg, args):
     # the next tool to read it — or future-you — has no other way to know that
     # the missing azimuths are missing because time ran out rather than because
     # nobody asked for them.
-    stopped_early = bool(getattr(should_stop, "fired", False))
     if stopped_early:
         fresh["stopped_early"] = True
     # The scope reads type from colour, so a column it typed was typed in
@@ -576,14 +583,6 @@ def cmd_sweep(sc, cfg, args):
         az: dict(_column(col), type_source=("scope" if _column(col)["type"] else None))
         for az, col in mask.items()
     }
-    if not mask and aborted is None and not stopped_early:
-        raise SeestarError(
-            f"no column could be measured (the lines above say why); {out} was not written"
-        )
-    if not mask and not prior and os.path.exists(out):
-        why = aborted or "the observing window closed"
-        print(f"\nNOTHING WAS MEASURED: {why}\nkept the {out} there was", file=sys.stderr)
-        raise SystemExit(2 if aborted is not None else 3)
     if prior:
         merged = dict(prior)
         for az, col in mask.items():
