@@ -55,6 +55,8 @@ export interface TerminusApi {
   disconnectScope(): Promise<AppState>;
   // A Sun-guarded slew; the engine refuses a target or path near the Sun.
   pointScope(az: number, alt: number): Promise<ScopeStatus>;
+  // Only the human's word: "shade" asks them in a native dialog first.
+  setSunMode(mode: AppState["sun_mode"]): Promise<AppState>;
   takeFrame(exposureMs: number): Promise<ScopeFrame>;
   // The last frame in colour; null before the first.
   framePreview(): Promise<Uint8Array | null>;

@@ -116,6 +116,7 @@ class Sidecar(ThreadingHTTPServer):
         self.jobs = jobs or sites.Jobs()
         self.token = token or secrets.token_hex(32)
         self.scope = scope or scopes.NoScope()
+        self.switching = threading.Lock()  # the sun mode and the scope's copy of it change together
         self.linking = threading.Lock()  # connect, disconnect and park take turns
         self.recent = _RecentLog()
         log.addHandler(self.recent)
@@ -125,7 +126,8 @@ class Sidecar(ThreadingHTTPServer):
             "tab": TABS[0],
             "tabs": list(TABS),
             # The in-sun / in-shade switch. Defaults to SUN (the cautious answer)
-            # and only the human sets it; no route here changes it.
+            # and only the human sets it: the app asks them, then says so on our
+            # stdin (_hear). No route here changes it.
             "sun_mode": "sun",
             # Rough yaw of an unoriented site: how far the user spun the disc.
             "spin": 0.0,
@@ -143,6 +145,14 @@ class Sidecar(ThreadingHTTPServer):
                 self.slug = None
         scope = {"link": self.scope.link, "host": self.scope.host}
         return {**self.state, "scope": scope, "site": site, "job": self.jobs.state}
+
+    def set_sun_mode(self, mode):
+        """What the human said: "sun" or "shade". Holds from the next goto on, also in
+        the middle of a slew."""
+        with self.switching:
+            self.scope.set_in_sun(mode == "sun")
+            self.state["sun_mode"] = mode
+        log.info("the telescope is in %s, says the user", mode)
 
     def site_dir(self):
         if self.slug is None:
@@ -404,7 +414,9 @@ class _Handler(BaseHTTPRequestHandler):
             except SeestarError:
                 scope.close()
                 raise
-            sv.scope = scope
+            with sv.switching:
+                scope.set_in_sun(sv.state["sun_mode"] == "sun")
+                sv.scope = scope
         log.info("scope linked: %s", host)
         self._send(200, sv.snapshot())
 
@@ -522,12 +534,30 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(200, self.server.snapshot())
 
 
+def _hear(server, line):
+    """One line from the app: the in-sun / in-shade switch."""
+    word = line.strip()
+    if word in ("sun", "shade"):
+        server.set_sun_mode(word)
+    elif word:
+        log.warning("not understood on stdin: %r", word[:40])
+
+
 def _stop_on_eof(server):
     try:
-        if os.name == "nt":
-            sites._poll_until_closed()  # never block in a stdin read on Windows (E-19)
+        if os.name == "nt":  # never block in a stdin read on Windows (E-19)
+            rest = b""
+
+            def hear(data):
+                nonlocal rest
+                *lines, rest = (rest + data).split(b"\n")
+                for line in lines:
+                    _hear(server, line.decode(errors="replace"))
+
+            sites._poll_until_closed(0.2, hear)
         else:
-            sys.stdin.read()
+            for line in sys.stdin:
+                _hear(server, line)
         log.info("stdin closed, shutting down")
     except Exception:
         # No usable stdin means no way to be told to stop: stop now, not never.

@@ -329,6 +329,7 @@ export interface ConnectProps {
   linked: boolean; // the sidecar holds a link, whether or not a status read worked
   status: ScopeStatus | null; // null until first read
   found: ScopeList["scopes"] | null; // null until a search has run
+  sunMode: "sun" | "shade"; // what the user says: in direct sun, or in shade
   busy: string; // what is in progress, in words; "" when idle
   frame: ScopeFrame | null; // the last frame taken
   preview: string | null; // blob: URL of that frame in colour
@@ -336,6 +337,7 @@ export interface ConnectProps {
   onFrame(exposureMs: number): void;
   onFind(): void;
   onConnect(host: string): void;
+  onSunMode(mode: "sun" | "shade"): void;
   onPark(): void;
   onDisconnect(): void;
 }
@@ -402,13 +404,20 @@ export function connectView(p: ConnectProps): HTMLElement {
       el("div", { className: "row" }, leave),
       busy,
     );
+  const inSun = p.sunMode === "sun";
+  // The engine drops every Sun limit below -3° (SUN_SAFE_ALT).
+  const sunDown = !!st.sun && st.sun.alt < -3;
   const rows: [string, string][] = [
     ["Telescope", st.host ?? ""],
     ["Mount", st.eq ? "EQ mode" : "not in EQ mode: terminus needs EQ mode"],
     ["Arm", st.stowed ? "closed" : "open"],
     ["Pointing", st.stowed ? "stowed" : `az ${deg(st.az!)} alt ${deg(st.alt!)}`],
     ["Sun", `az ${deg(st.sun!.az)} alt ${deg(st.sun!.alt)}`],
-    ["Keeps clear of the Sun by", deg(st.cone!)],
+    ["The telescope is", inSun ? "in direct sun" : "in shade"],
+    [
+      "Keeps clear of the Sun by",
+      sunDown ? "no limit: it is down" : inSun ? "90° of azimuth" : deg(st.cone!),
+    ],
   ];
   if (st.moving) rows.push(["Now", "moving"]);
   const table = el(
@@ -434,15 +443,25 @@ export function connectView(p: ConnectProps): HTMLElement {
     notes.push(
       el("p", { className: "banner warn", textContent: "Switch the mount to EQ mode in the app." }),
     );
-  if (!st.stowed && st.sun && st.sun.alt > 0)
+  if (!st.stowed && st.sun && !sunDown)
     notes.push(
       el("p", {
         className: "banner warn",
-        textContent:
-          "The Sun is up. Run with the scope in shade and a solar-safe cap to hand, and aim away " +
-          `from the Sun's part of the sky: every slew is kept ${st.cone ?? 30}° clear of it, but shade is what protects the camera.`,
+        textContent: inSun
+          ? "The Sun is up or only just down, and the telescope counts as in direct sun: terminus points nowhere " +
+            "within 90° of the Sun's azimuth and cannot close the arm. Move it into shade or cover " +
+            "it, then switch."
+          : "The Sun is up or only just down. Run with the scope in shade and a solar-safe cap to hand, and aim away " +
+            `from the Sun's part of the sky: every slew is kept ${st.cone ?? 30}° clear of it, but shade is what protects the camera.`,
       }),
     );
+  if (st.notice)
+    notes.push(el("p", { className: "banner warn", textContent: st.notice, role: "status" }));
+  const sunMode = el("button", {
+    textContent: inSun ? "It is in shade…" : "It is in direct sun",
+  });
+  sunMode.dataset.focus = "scope-sun-mode";
+  sunMode.addEventListener("click", () => p.onSunMode(inSun ? "shade" : "sun"));
   const aim: Node[] = st.stowed ? [] : [aimRow(p), frameRow(p)];
   if (p.frame)
     aim.push(
@@ -459,7 +478,7 @@ export function connectView(p: ConnectProps): HTMLElement {
     { className: "connect" },
     table,
     ...notes,
-    el("div", { className: "row" }, park, leave),
+    el("div", { className: "row" }, sunMode, park, leave),
     ...aim,
     busy,
   );

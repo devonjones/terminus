@@ -158,6 +158,7 @@ are append-only: never renumber, mark superseded entries rather than deleting th
 - `D-16` Checkpoint attempts, not successes — and re-judge saved profiles on load
 - `D-17` A tree's horizon is the top of its canopy, when the frames can see it
 - `D-18` In shade the Sun cone shrinks to about 10 deg; shade never lifts it
+- `D-19` In direct sun the Sun's half of the sky is banned, and only turning away is excepted
 
 ---
 
@@ -2062,8 +2063,7 @@ fuzz between). An under-canopy reading (the lowest 50% crossing, under the leave
 
 ### D-18 — In shade the Sun cone shrinks to about 10 deg; shade never lifts it
 
-Decided, not yet built: the engine keeps the 30-degree cone in both modes until the
-switch is wired. Devon, 2026-10-07, after a morning in which the 30-degree cone and the mount's horizon
+The switch is built (D-19); the smaller cone is not: in shade the engine keeps 30 degrees. Devon, 2026-10-07, after a morning in which the 30-degree cone and the mount's horizon
 floor together left no route out of the east. The in-sun / in-shade switch is set only
 by the human, in the app, and resets to IN SUN whenever the app starts. In shade the
 cone shrinks to about 10 degrees rather than disappearing: shade is partial and it moves,
@@ -2075,3 +2075,27 @@ twilight, you may remove the sun guard entirely"). The engine already does this,
 little earlier: below SUN_SAFE_ALT (-3 deg) every Sun check passes and every path counts
 as clear. The confirmation is the Sun's computed altitude for now, from the position the scope
 reports; it is never a setting.
+
+### D-19 — In direct sun the Sun's half of the sky is banned, and only turning away is excepted
+
+Devon, 2026-10-05: with the telescope in direct sun, no target, waypoint or path within 90
+degrees of the Sun's azimuth, at any altitude, until a person says it is in shade. By day
+every start counts as in direct sun: the app's switch (D-18) and, by extension, the command
+line without `--in-shade`. Parking is refused, because the stow runs from one pole's azimuth
+to the other's and the Sun is always within 90 degrees of one of them.
+
+Devon, 2027-01-01, the one exception: a tube already on the Sun's side may be turned away from
+it in small steps, if the whole way out has been worked out first and every step ends further
+from the Sun. Otherwise it stays still and terminus says what to do by hand. Low under a high
+Sun there is often no such way.
+
+The ban is measured as the angle to the upright plane that bounds it (`sun_clearance`), not as
+"0 degrees from the Sun" inside. A scratch wrapper did the latter in October: with every
+separation 0, the escape could not tell which way was away, and in simulation it turned the
+tube straight across the Sun. A guard that flattens the quantity the escape steers by is worse
+than none.
+
+Two traps the review of this rule found. Close to the Sun, a step can look clear along every edge
+of its RA/Dec rectangle and still have the Sun inside it, so that is tested by itself. And the ban
+turns with the Sun's azimuth, by degrees within one slew when the Sun is high, so every slew
+leaves room for the next 5 minutes of it.

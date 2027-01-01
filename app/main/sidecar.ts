@@ -2,6 +2,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { createInterface } from "node:readline";
+import type { AppState } from "../src/api/types";
 
 export interface Sidecar {
   url: string;
@@ -117,6 +118,18 @@ export async function startSidecar(o: StartOptions): Promise<Sidecar> {
     proc.kill();
     throw e;
   }
+}
+
+// What the human said about the telescope: in direct sun, or in shade. Said on the
+// sidecar's stdin and never over HTTP, so that no API caller can lift the Sun rule.
+export async function setSunMode(sc: Sidecar, mode: "sun" | "shade"): Promise<AppState> {
+  sc.proc.stdin!.write(`${mode}\n`);
+  for (let i = 0; i < 50; i++) {
+    const st = await request<AppState>(sc, "/state");
+    if (st.sun_mode === mode) return st;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`the engine did not switch to in ${mode}`);
 }
 
 // Close stdin: the sidecar parks and exits. Kill only if it has not gone within

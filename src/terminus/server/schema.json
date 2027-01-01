@@ -755,6 +755,13 @@
         "cone": {
           "type": "number",
           "description": "degrees from the Sun no slew may come within"
+        },
+        "notice": {
+          "description": "What the last slew did beyond what was asked (turned a tube away from the Sun), for the user.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

@@ -35,6 +35,7 @@ from .export import (
 from .mosaic import MIN_CONTROL_POINTS, MosaicError
 from .sweep import (
     DAY_REF_FLOOR,
+    IN_SUN_RULE,
     MAX_POINTING_MISSES,
     NIGHT_SUN_ALT,
     SKY_REF_MAX_AGE,
@@ -102,7 +103,7 @@ def _pointer(sc, sky, sw, dry):
     was observed, rather than to a number that would be convenient. Measure it
     and set `min_alt_deg`; see terminus-64.
     """
-    ptr = Pointer(sc, sky, sw["sun_cone_deg"], sw["slew_step_deg"], dry)
+    ptr = Pointer(sc, sky, sw["sun_cone_deg"], sw["slew_step_deg"], dry, sw.get("in_sun", True))
     if sw.get("min_alt_deg") is not None:
         ptr.MIN_ALT_DEG = float(sw["min_alt_deg"])
     return ptr
@@ -129,12 +130,15 @@ def cmd_preflight(sc, cfg, args):
             )
     print(f"Sun: az {saz:.1f} alt {salt:.1f} (avoid within {cfg['sweep']['sun_cone_deg']} deg)")
     s = cfg["sweep"]
+    in_sun = s.get("in_sun", True)
+    if in_sun and salt >= SUN_SAFE_ALT:
+        print(f"{IN_SUN_RULE} may be used (--in-shade lifts this, when it stands in shade)")
     blocked = [
         a
         for a in range(0, 360, s["az_step"])
-        if column_touches_sun(sky, a, s["alt_min"], s["alt_max"], s["sun_cone_deg"])
+        if column_touches_sun(sky, a, s["alt_min"], s["alt_max"], s["sun_cone_deg"], in_sun)
     ]
-    print(f"azimuths touching the Sun cone: {blocked or 'none'}")
+    print(f"azimuths the Sun blocks: {blocked or 'none'}")
     if getattr(args, "solve", False) and not args.dry_run:
         _solve_check(sc, sky, rd)
 
@@ -1947,7 +1951,9 @@ def _scope_measure(sc, cfg, args):
         """
         if night and min(az % 360.0, 360.0 - az % 360.0) <= 8.0:
             return False
-        return not column_touches_sun(sky, az, sw["alt_min"], sw["alt_max"], sw["sun_cone_deg"])
+        return not column_touches_sun(
+            sky, az, sw["alt_min"], sw["alt_max"], sw["sun_cone_deg"], sw.get("in_sun", True)
+        )
 
     return measure, reachable, _sun_deadline(sky, getattr(args, "stop_above_sun_alt", None)), state
 
@@ -2458,6 +2464,11 @@ def main(argv=None):
         prog="terminus", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     p.add_argument("--config", default="config.toml")
+    p.add_argument("--in-shade", action="store_true",
+                   help="the telescope stands in shade: keep sun_cone_deg from the Sun. Without "
+                        "this, by day, nothing within 90 deg of the Sun's azimuth and no parking. "
+                        "Only on the word of a person at the telescope: a script or an AI agent "
+                        "must not add it by itself")  # fmt: skip
     sub = p.add_subparsers(dest="cmd", required=True)
     pf = sub.add_parser("preflight")
     pf.add_argument("--solve", action="store_true",
@@ -2791,6 +2802,8 @@ def main(argv=None):
     }
     try:
         cfg = {} if _is_offline(args) else load_config(args.config)
+        if cfg:  # never from the file: shade is said afresh for every run
+            cfg["sweep"]["in_sun"] = not args.in_shade
         sc = _connect(cfg) if _needs_scope(args) else None
         try:
             handlers[args.cmd](sc, cfg, args)

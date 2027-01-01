@@ -55,6 +55,7 @@ test("shows the sidecar's state, changes tab, and parks the sidecar on quit", as
       "renameSite",
       "scopeStatus",
       "setSpin",
+      "setSunMode",
       "setTab",
       "takeFrame",
     ],

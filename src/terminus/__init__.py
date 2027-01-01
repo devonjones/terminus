@@ -146,15 +146,20 @@ __all__ = [
 ]
 
 
-def measure_horizon(config_path="config.toml", az_start=0, az_end=350, out="horizon_mask.yaml"):
+def measure_horizon(
+    config_path="config.toml", az_start=0, az_end=350, out="horizon_mask.yaml", in_shade=False
+):
     """High-level convenience: connect, sweep, write the mask, export. Returns
     (mask, skipped). For scripted/one-shot use; the CLI wraps the same flow.
-    Raises SeestarError, and writes nothing, if no column could be measured."""
+    Raises SeestarError, and writes nothing, if no column could be measured.
+
+    `in_shade`: a person who can see the telescope says it is in shade (LESSONS D-19)."""
     import os
 
     from .export import default_meta, keep_old_mask
 
     cfg = load_config(config_path)
+    cfg["sweep"]["in_sun"] = not in_shade
     sc = Seestar(cfg["host"], cfg["pem"])
     if not sc.authenticate():
         raise SeestarError("authentication failed")

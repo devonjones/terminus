@@ -49,6 +49,8 @@ def load_config(path):
 
     sweep = dict(SWEEP_DEFAULTS)
     sweep.update(doc.get("sweep") or {})
+    if "in_sun" in sweep:  # LESSONS D-19: said anew for each run, by a person
+        raise ConfigError("[sweep] in_sun cannot be set here: run with --in-shade instead")
     return {
         "host": scope["host"],
         "pem": scope.get("pem"),

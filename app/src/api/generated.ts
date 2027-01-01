@@ -239,6 +239,10 @@ export interface ScopeStatus {
    * degrees from the Sun no slew may come within
    */
   cone?: number;
+  /**
+   * What the last slew did beyond what was asked (turned a tube away from the Sun), for the user.
+   */
+  notice?: string | null;
 }
 export interface ScopeList {
   scopes: {
