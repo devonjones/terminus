@@ -252,10 +252,10 @@ def test_a_mount_that_reports_no_position_gives_no_error_figure(preflight, capsy
     silent.equ_coord = lambda: None
     with pytest.raises(SeestarError, match="arm open"):
         run(silent)
-    answers = [lost.said, lost.said, None]
-    lost.equ_coord = lambda: answers.pop(0)
-    with pytest.raises(SeestarError, match="nothing to compare"):
-        run(lost)
+    for answers in ([lost.said, lost.said, None], [lost.said, None, lost.said]):
+        lost.equ_coord = lambda left=answers: left.pop(0)
+        with pytest.raises(SeestarError, match="nothing to compare"):
+            run(lost)
     assert "pointing error here" not in capsys.readouterr().out
 
 
