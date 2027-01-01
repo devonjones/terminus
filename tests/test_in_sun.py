@@ -300,6 +300,8 @@ def test_a_tube_the_ban_is_catching_up_with_can_still_slew_away(monkeypatch, off
     """Low under a high Sun no turn surely gains on it, but the tube is outside the ban."""
     ptr = _in_sun(monkeypatch, off, alt, NOON)
     assert ptr._inside_ban() is None and ptr._plan_leaving(ptr.sc.rd) is None
+    ptr._leave_ban()
+    assert ptr.sc.gotos == [] and ptr.notice is None  # not turned, so not said
     flown = _record_flight(monkeypatch, ptr)
     az, _alt = ptr.point_to(_az(ptr, 180), 40.0)
     assert _off(az, _az(ptr, 180)) < 2  # the target is beside the pole
@@ -355,6 +357,9 @@ def test_the_room_on_a_path_grows_from_nothing_to_whole(monkeypatch):
         assert arriving == pytest.approx(ptr._clearance(_az(ptr, 91), 30, *ptr.sky.sun()), abs=0.01)
         assert arriving < ptr.cone <= leaving
     assert ptr._sun_room([0, 15, 30, 90]) == [0, 0.5, 1, 1]
+    # Two legs of 10 deg: counted on from leg to leg, and whole where the tube stops.
+    route = ptr._route_room((0.0, 0.0), [(10 / 15, 0.0), (10 / 15, 10.0)], 2)
+    assert route == pytest.approx([0, 1 / 6, 1 / 3, 1 / 3, 1 / 2, 1])
 
 
 @pytest.mark.parametrize(
@@ -390,18 +395,17 @@ def test_a_step_leaves_room_for_the_sun_too(monkeypatch):
     assert way < ptr._worst_landing(ptr.sc.rd, to)[0] - 0.3
 
 
-@pytest.mark.parametrize("slew_step", [5.0, 20.0])
-def test_close_to_the_sun_a_step_loses_a_quarter_at_most(monkeypatch, slew_step):
+def test_close_to_the_sun_a_step_loses_a_quarter_at_most(monkeypatch):
     """Judged on a grid over all the rectangle a step may cross, for every landing."""
     ptr = _in_sun(monkeypatch, 60, 42)
-    ptr.slew_step = slew_step
     sun = np.array(ptr.sky.altaz_to_radec(*ptr.sky.sun()), float)
     cos = np.cos(np.radians(sun[1]))
     went, grid = 0, np.linspace(0, 1, 301)
     for away in (0.4, 0.8, 1.6):
         for turn in np.radians(np.arange(10, 360, 60)):
             x, y = away * np.sin(turn), away * np.cos(turn)
-            to = ptr._step_away((sun[0] + x / cos / 15, sun[1] + y), 0.0, leaving=True)
+            start = sun[0] + x / cos / 15, sun[1] + y
+            to = ptr._step_away(start, 0.0, leaving=True)
             if to is None:
                 continue
             went += 1
@@ -414,6 +418,14 @@ def test_close_to_the_sun_a_step_loses_a_quarter_at_most(monkeypatch, slew_step)
                 ).min()
                 assert near >= away - min(0.6, away / 4) - 0.05, (away, turn, to)
     assert went
+
+
+def test_a_long_slew_step_makes_no_longer_turn(monkeypatch):
+    """From just outside the ban, 10 deg steps went through it."""
+    ptr = _in_sun(monkeypatch, 60, 42)
+    to = ptr._step_away(ptr.sc.rd, 0.0, leaving=True)
+    ptr.slew_step = 20.0
+    assert ptr._step_away(ptr.sc.rd, 0.0, leaving=True) == to
 
 
 def test_a_gain_on_the_sun_must_last(monkeypatch):

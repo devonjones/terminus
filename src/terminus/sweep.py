@@ -1155,8 +1155,8 @@ class Pointer:
         if leaving:
             off = ang_sep(*self.sky.radec_to_altaz(*cur), *sun)
             least = -min(ARRIVE_DEG, off / 4.0)
-            # Close by, the way past the Sun is short.
-            samples = max(5, math.ceil(step if off > 3.0 * step else 6.0 * step))
+            samples = 5 if off > 15.0 else 30  # close by, the way past the Sun is short
+            step = min(step, 5.0)  # a longer one can cut through the ban from just outside it
         # Landings are ARRIVE_DEG off; a tube already lower than that may stay as low.
         floor = min(self.MIN_ALT_DEG - ARRIVE_DEG, self.sky.radec_to_altaz(*cur)[1]) - 0.01
         found, tries = [], []
