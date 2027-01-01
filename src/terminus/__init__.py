@@ -152,7 +152,7 @@ def measure_horizon(config_path="config.toml", az_start=0, az_end=350, out="hori
     Raises SeestarError, and writes nothing, if no column could be measured."""
     import os
 
-    from .export import default_meta
+    from .export import default_meta, keep_old_mask
 
     cfg = load_config(config_path)
     sc = Seestar(cfg["host"], cfg["pem"])
@@ -173,6 +173,7 @@ def measure_horizon(config_path="config.toml", az_start=0, az_end=350, out="hori
         sc.stop_view()
         if not mask:
             raise SeestarError(f"no column could be measured; {out} was not written")
+        keep_old_mask(out, mask)
         write_mask(
             out,
             mask,

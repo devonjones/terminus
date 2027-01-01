@@ -27,6 +27,7 @@ from .export import (
     default_meta,
     export_all,
     is_oriented,
+    keep_old_mask,
     load_columns,
     parse_pockets,
     write_mask,
@@ -481,6 +482,9 @@ def _merge_meta(prior_meta, fresh, measured, skipped, present=None):
     return meta
 
 
+FULL_CIRCLE_SPAN = 350  # --az-start to --az-end as shipped: a whole circle, measured afresh
+
+
 def cmd_sweep(sc, cfg, args):
     if not sc.is_eq_mode() and not args.dry_run:
         raise SeestarError("not in EQ mode; terminus needs a polar-aligned EQ mount")
@@ -500,11 +504,11 @@ def cmd_sweep(sc, cfg, args):
             raise SeestarError("--azimuths was given but parsed to nothing")
         print(f"measuring {len(azimuths)} explicit columns: {sorted(azimuths)}")
 
-    # Merge, never replace. A targeted re-measure of four columns must not
-    # discard the thirty that were already good — that is the whole point of
-    # measuring a list rather than a range.
+    # Merge, never replace. A targeted re-measure of four columns, or of part of
+    # the circle, must not discard the thirty that were already good.
     prior, prior_meta = {}, {}
-    if azimuths and os.path.exists(out):
+    part = bool(azimuths) or args.az_end - args.az_start < FULL_CIRCLE_SPAN
+    if part and os.path.exists(out):
         prior_meta, prior_cols = load_columns(out)
         _check_mergeable(prior_meta, sky)
         prior = dict(prior_cols)
@@ -567,6 +571,7 @@ def cmd_sweep(sc, cfg, args):
         print(f"wrote {prof_path} (raw column brightness profiles)")
     lat = sky.loc.lat.deg
     lon = sky.loc.lon.deg
+    skipped = [az % 360 for az in skipped]  # a range may run past north
     fresh = default_meta(round(lat, 4), round(lon, 4), cfg["sweep"], skipped)
     # A run the window closed on is NOT a finished sweep, and the mask has to say
     # so itself. The log line is not enough: the file outlives the terminal, and
@@ -580,7 +585,7 @@ def cmd_sweep(sc, cfg, args):
     # Stamped here rather than in run_sweep so its (alt, type) contract, which
     # several callers and tests depend on, stays as it was.
     mask = {
-        az: dict(_column(col), type_source=("scope" if _column(col)["type"] else None))
+        az % 360: dict(_column(col), type_source=("scope" if _column(col)["type"] else None))
         for az, col in mask.items()
     }
     if prior:
@@ -594,6 +599,7 @@ def cmd_sweep(sc, cfg, args):
         mask = merged
     else:
         meta = fresh
+        keep_old_mask(out, mask)
     write_mask(out, mask, skipped, meta)
     print(
         f"\nwrote {out} ({len(mask)} azimuths, {len(skipped)} skipped); review frames in {frames}/"
@@ -2474,7 +2480,12 @@ def main(argv=None):
         "obstruction type, and their profiles are saved with the channel so "
         "`orient --replay` judges them with the night judge.",
     )
-    sw.add_argument("--az-start", type=float, default=0)
+    sw.add_argument(
+        "--az-start",
+        type=float,
+        default=0,
+        help="first azimuth; less than the full circle merges into --out if it exists",
+    )
     sw.add_argument("--az-end", type=float, default=350)
     sw.add_argument("--out", default=None)
     sw.add_argument("--frames", default=None)

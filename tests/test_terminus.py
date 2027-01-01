@@ -3447,6 +3447,85 @@ def test_a_full_sweep_still_replaces(tmp_path):
     assert sorted(cols) == [45], "a full sweep writes what it measured"
 
 
+@pytest.mark.parametrize("end", ["finished", "abandoned", "window closed"])
+def test_a_replaced_mask_is_kept_every_time(tmp_path, monkeypatch, capsys, end):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from terminus import cli
+    from terminus.export import load_columns
+    from terminus.sweep import PointingError
+
+    def run_sweep(*args, **kwargs):
+        if end != "abandoned":
+            return {90: (1.0, "tree")}, [], {}
+        e = PointingError("the mount is not tracking commands")
+        e.partial = ({90: (1.0, "tree")}, [], {})
+        raise e
+
+    monkeypatch.setattr(cli, "run_sweep", run_sweep)
+    monkeypatch.setattr(
+        cli, "_sun_deadline", lambda *a: SimpleNamespace(fired=end == "window closed")
+    )
+    out = tmp_path / "h.yaml"
+    write_mask(str(out), {0: (10.0, "tree"), 90: (20.0, "tree"), 180: (5.0, "tree")}, [], {})
+    good = out.read_text()
+    for lost in ("2 columns", "0 columns", "0 columns"):  # within one second: no name twice
+        try:
+            cli.cmd_sweep(MagicMock(), _SWEEP_CFG, _sweep_args(out))
+            code = 0
+        except SystemExit as e:
+            code = e.code
+        assert code == {"finished": 0, "abandoned": 2, "window closed": 3}[end]
+        said = capsys.readouterr().out
+        assert f"it has {lost}" in said
+    kept = [p for p in tmp_path.glob("h.*.yaml")]
+    assert len(kept) == 3 and sorted(load_columns(str(out))[1]) == [90]
+    assert [p.read_text() for p in kept].count(good) == 1
+    assert all(p.name in said for p in [max(kept, key=lambda p: (len(p.name), p.name))])
+
+
+def test_a_file_that_is_no_mask_is_kept_too(tmp_path, capsys):
+    from terminus.export import keep_old_mask
+
+    for i, text in enumerate(("good", "horizon: [1, 2]", "a: [", "horizon: {0: {typ: x}}", "")):
+        out = tmp_path / f"m{i}.yaml"
+        out.write_text(text)
+        keep_old_mask(str(out), {})
+        (kept,) = tmp_path.glob(f"m{i}.*.yaml")
+        assert kept.read_text() == text and not out.exists()
+        assert "unknown number" in capsys.readouterr().out
+
+
+def test_a_range_merges_and_a_full_circle_does_not(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from terminus import cli
+    from terminus.export import MaskError, load_columns
+
+    found = {350: (1.0, "tree"), 360: (2.0, "tree")}
+    monkeypatch.setattr(cli, "run_sweep", lambda *a, **k: (found, [365], {}))
+    out = tmp_path / "h.yaml"
+    old = {0: (10.0, "tree"), 90: (20.0, "tree")}
+    args = _sweep_args(out)
+    args.az_start, args.az_end = 350, 360
+    write_mask(str(out), old, [], _SWEEP_CFG["site"])
+    cli.cmd_sweep(MagicMock(), _SWEEP_CFG, args)
+    meta, cols = load_columns(str(out))
+    assert meta["skipped_az"] == [5]
+    assert {az: c["alt"] for az, c in cols.items()} == {0: 2.0, 90: 20.0, 350: 1.0}
+    assert list(tmp_path.glob("h.*.yaml")) == []
+    for site in ({"lat": 39.80, "lon": -104.89}, {}):  # another place, or nobody knows where
+        write_mask(str(out), old, [], site)
+        good = out.read_text()
+        with pytest.raises(MaskError, match="refusing to merge"):
+            cli.cmd_sweep(MagicMock(), _SWEEP_CFG, args)
+        assert out.read_text() == good
+    args.az_start, args.az_end = 0, 350
+    cli.cmd_sweep(MagicMock(), _SWEEP_CFG, args)
+    assert 90 not in load_columns(str(out))[1]
+
+
 @pytest.mark.parametrize("what", ["a range behind the Sun", "the pointing cannot be read"])
 def test_a_sweep_that_measures_nothing_keeps_the_mask_there_was(tmp_path, monkeypatch, what):
     """Each of these replaced a good mask with an empty one and exited 0 (terminus-d3m)."""
@@ -3473,11 +3552,15 @@ def test_a_sweep_that_measures_nothing_keeps_the_mask_there_was(tmp_path, monkey
     else:
         sc.equ_coord.return_value = None
     cfg = {"site": _SWEEP_CFG["site"], "sweep": dict(SWEEP_DEFAULTS)}
+    write_mask(str(out), {0: (10.0, "tree")}, [], _SWEEP_CFG["site"])
+    good = out.read_text()
     for there in (True, False):
-        out.write_text("good") if there else out.unlink()
+        if not there:
+            out.unlink()
         with pytest.raises(SeestarError, match="no column could be measured.*not written"):
             cli.cmd_sweep(sc, cfg, args)
-        assert out.read_text() == "good" if there else not out.exists()
+        assert out.read_text() == good if there else not out.exists()
+    assert list(tmp_path.glob("h*.yaml")) == []
 
 
 @pytest.mark.parametrize("azimuths", [None, "90,270"])
