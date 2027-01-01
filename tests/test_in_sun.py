@@ -306,6 +306,30 @@ def test_a_tube_the_ban_is_catching_up_with_can_still_slew_away(monkeypatch, off
     assert min(_off(a, ptr.sky.sun()[0]).min() for a, _alt in _flown_paths(ptr.sky, flown)) >= 90
 
 
+@pytest.mark.parametrize("alt", [41, 55])
+def test_no_slew_ends_where_the_next_would_turn_the_tube_away(monkeypatch, alt):
+    """However short: 94 deg ahead of the noon Sun the ban arrives within the 5 minutes."""
+    ptr = _in_sun(monkeypatch, 94, alt - 1, NOON)
+    assert ptr._inside_ban() is None and ptr._inside_ban(soon=True)
+    near, far = (ptr.sky.altaz_to_radec(_az(ptr, off), alt) for off in (94, 110))
+    assert ptr.path_min_sep(ptr.sc.rd, near, margin=0.0) < ptr.cone
+    assert ptr.route_min_sep(ptr.sc.rd, [near]) < ptr.cone
+    ptr.sc.rd = tuple(map(float, far))
+    with pytest.raises(SunGuard):
+        ptr.point_to(_az(ptr, 94), alt)
+    ptr.point_to(_az(ptr, 105), alt)
+    assert ptr._inside_ban(soon=True) is None
+
+
+def test_once_outside_the_ban_a_turn_without_a_way_on_is_over(monkeypatch):
+    """Also after some steps: what is left is for the slew itself to find."""
+    ptr = _in_sun(monkeypatch, 88, 30)
+    plan = ptr._plan_leaving
+    monkeypatch.setattr(ptr, "_plan_leaving", lambda cur: None if ptr.sc.gotos else plan(cur))
+    ptr._leave_ban()
+    assert len(ptr.sc.gotos) == 1 and ptr._inside_ban() is None and ptr.notice
+
+
 @pytest.mark.parametrize(
     "when, lat", [(NOON, 40.0), (NOON, 23.45), (NOON, 23.3), ("2026-12-21T17:00:00Z", -34.0)]
 )
@@ -317,6 +341,53 @@ def test_the_suns_swing_is_the_real_one(monkeypatch, when, lat):
     az = [sky.sun(Time(when) + m * u.min)[0] for m in np.linspace(0, 5, 11)]
     turned = np.append(0.0, np.cumsum(sweep.wrap180(np.diff(az))))
     assert (least[-1], most[-1]) == pytest.approx((turned.min(), turned.max()), abs=0.3)
+
+
+def test_the_room_on_a_path_grows_from_nothing_to_whole(monkeypatch):
+    """Both checks of a path. 91 deg ahead of the noon Sun is outside the ban for a minute."""
+    ptr = _in_sun(monkeypatch, 150, 30, NOON)
+    edge, far = (ptr.sky.altaz_to_radec(_az(ptr, off), 30) for off in (91, 150))
+    for check in (
+        lambda a, b: ptr.route_min_sep(a, [b]),
+        lambda a, b: ptr.path_min_sep(a, b, margin=0.0),
+    ):
+        arriving, leaving = check(far, edge), check(edge, far)
+        assert arriving == pytest.approx(ptr._clearance(_az(ptr, 91), 30, *ptr.sky.sun()), abs=0.01)
+        assert arriving < ptr.cone <= leaving
+    assert ptr._sun_room([0, 15, 30, 90]) == [0, 0.5, 1, 1]
+
+
+@pytest.mark.parametrize(
+    "lat, suns",
+    [
+        (40.0, [(178.5, 73.4), (80.0, 89.6), (200.0, 89.6), (178.5, 73.4)]),
+        (-34.0, [(2.0, 75.0), (355.0, 60.0), (80.0, 40.0)]),  # swings back over north
+    ],
+)
+def test_the_clearance_is_the_least_of_the_whole_swing(lat, suns):
+    """Against every position of the Sun on the way, for several Suns in turn."""
+    sky = sweep.Sky(lat, -105.0)
+    ptr = Pointer(None, sky, 30.0, 5.0)
+    for sun in suns:
+        swing = Pointer(None, sky, 30.0, 5.0)._sun_swing(*sun)  # a fresh one remembers nothing
+        for room, half_minutes in ((0.0, 0), (0.45, 5), (1.0, 10)):
+            least, most = (side[half_minutes] for side in swing)
+            for az in range(0, 360, 15):
+                worst = min(
+                    sun_clearance(az, 20, sun[0] + t, sun[1], 30.0, True)
+                    for t in np.append(np.linspace(least, most, 400), 0.0)
+                )
+                assert ptr._clearance(az, 20, *sun, room) == pytest.approx(
+                    worst, abs=0.05 + most / 400 - least / 400
+                )
+
+
+def test_a_step_leaves_room_for_the_sun_too(monkeypatch):
+    ptr = _in_sun(monkeypatch, 100, 30, NOON)
+    to = ptr.sky.altaz_to_radec(_az(ptr, 93), 30)
+    way = ptr._worst_landing(ptr.sc.rd, to)[0]
+    ptr.SUN_ROOM_MIN, ptr._swing = 0.0, (None, None)
+    assert way < ptr._worst_landing(ptr.sc.rd, to)[0] - 0.3
 
 
 @pytest.mark.parametrize("slew_step", [5.0, 20.0])

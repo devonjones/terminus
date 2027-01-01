@@ -291,7 +291,7 @@ class Pointer:
         # The worst of a whole swing is where the Sun comes nearest the azimuth asked about.
         mid = (least[k] + most[k]) / 2.0
         turn = min(max(mid + wrap180(az - saz - mid), least[k]), most[k])
-        return min(sun_clearance(az, alt, saz + t, salt, self.cone, True) for t in {0.0, turn})
+        return sun_clearance(az, alt, saz + turn, salt, self.cone, True)
 
     def _sun_swing(self, saz, salt):
         """How far the Sun's azimuth turns to either side by each of the next half minutes:
@@ -368,16 +368,17 @@ class Pointer:
             if ang_sep(cur[0] * 15.0, cur[1], at[0] * 15.0, at[1]) > 2 * ARRIVE_DEG:
                 raise SunGuard("the mount is not where it was sent")
             plan = self._plan_leaving(cur)
+            if plan is None and self._inside_ban() is None:
+                plan = []  # the ban only comes near: an ordinary slew may still get away from it
             if plan is None:
-                if not taken and self._inside_ban() is None:
-                    return  # the ban only comes near: an ordinary slew may still get away from it
                 begun = "" if taken else f"not moving: {there}. "
                 raise SunGuard(f"{begun}No way out surely leads away from the Sun")
             if not plan:
-                self.notice = (
-                    f"The tube was on the Sun's side, or about to be, at ({az:.0f},{alt:.0f}), and was turned "
-                    "away from the Sun."
-                )
+                if taken:
+                    self.notice = (
+                        f"The tube was on the Sun's side, or about to be, at ({az:.0f},{alt:.0f}), and was turned "
+                        "away from the Sun."
+                    )
                 return
             if not taken:
                 log.warning("%s; turning it away in %d small steps", there, len(plan))
@@ -739,14 +740,15 @@ class Pointer:
         get away, and is whole after 30: a mount far slower than any, at 6 deg a minute."""
         return np.minimum(1.0, np.asarray(gone) / 30.0).tolist()
 
-    def _route_gone(self, rd0, waypoints, samples):
-        """How many degrees the axes have turned at each point of `_route_altaz`."""
+    def _route_room(self, rd0, waypoints, samples):
+        """`_sun_room` at each point of `_route_altaz`, and whole at the last: the tube stays
+        there, and must not have to be turned away again at once."""
         gone, out, t = 0.0, [], np.arange(samples + 1) / samples
         for a, b in itertools.pairwise([rd0, *waypoints]):
             leg = self.route_cost(a, [b])
             out.append(gone + leg * t)
             gone += leg
-        return np.concatenate(out)
+        return [*self._sun_room(np.concatenate(out))[:-1], 1.0]
 
     def route_min_sep(self, rd0, waypoints, samples=PATH_SAMPLES):
         """Smallest Sun separation along an explicit route. Sun read at call time.
@@ -770,7 +772,7 @@ class Pointer:
             self._clearance(*p, saz, salt, room)
             for p, room in zip(
                 self._route_altaz(rd0, waypoints, samples),
-                self._sun_room(self._route_gone(rd0, waypoints, samples)),
+                self._route_room(rd0, waypoints, samples),
                 strict=True,
             )
         )
@@ -883,7 +885,7 @@ class Pointer:
             for i, (p, room) in enumerate(
                 zip(
                     self._route_altaz(rd0, [corner, rd1], PATH_SAMPLES),
-                    self._sun_room(self._route_gone(rd0, [corner, rd1], PATH_SAMPLES)),
+                    self._route_room(rd0, [corner, rd1], PATH_SAMPLES),
                     strict=True,
                 )
             )
