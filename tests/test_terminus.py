@@ -560,7 +560,7 @@ def test_sun_guard_stands_down_once_the_sun_has_set():
     sky = Sky(39.7917, -104.894, 1600)
     with patch.object(Sky, "sun", lambda self: (297.0, -4.7)):
         assert not column_touches_sun(sky, 300, 0, 60, 30)
-        Pointer(None, sky, 30, 5, dry=True)._sun_check(297.0, 1.0)  # must not raise
+        Pointer(None, sky, 30, 5, dry=True, in_sun=False)._sun_check(297.0, 1.0)  # must not raise
     with patch.object(Sky, "sun", lambda self: (297.0, 5.0)):
         assert column_touches_sun(sky, 300, 0, 60, 30)  # still up: still guarded
 
@@ -906,7 +906,7 @@ def test_a_goto_that_doglegs_is_not_reported_failed_while_the_mount_still_moves(
             }
         )
         sc.moving = lambda: Seestar.moving(sc)
-        return Pointer(sc, Sky(39.79, -104.89, 1600), 30, 5, dry=False)
+        return Pointer(sc, Sky(39.79, -104.89, 1600), 30, 5, dry=False, in_sun=False)
 
     # Dogleg: closes for 10 s, pauses 35 s (still moving), then closes and
     # lands ~55 s in — inside the deadline the closing phase earned.
@@ -965,7 +965,7 @@ def test_a_mount_that_refuses_a_sun_adjacent_goto_is_sun_blocked_not_broken():
         sc.equ_coord = MagicMock(return_value=(8.0, 30.0))  # never changes
         sc.call = MagicMock(return_value={"result": {"mount": {"move_type": "none"}}})
         sc.moving = lambda: Seestar.moving(sc)
-        return Pointer(sc, Sky(39.79, -104.89, 1600), 30, 5, dry=False)
+        return Pointer(sc, Sky(39.79, -104.89, 1600), 30, 5, dry=False, in_sun=False)
 
     clock = FakeTime()
     with patch.object(sweep_mod, "time", clock), patch.object(Sky, "sun", lambda s: (287.0, 5.0)):
@@ -1010,7 +1010,7 @@ def test_a_mount_that_refuses_a_sun_adjacent_goto_is_sun_blocked_not_broken():
             }
         )
         arriving.moving = lambda: Seestar.moving(arriving)
-        ptr = Pointer(arriving, Sky(39.79, -104.89, 1600), 30, 5, dry=False)
+        ptr = Pointer(arriving, Sky(39.79, -104.89, 1600), 30, 5, dry=False, in_sun=False)
         near = ptr.sky.altaz_to_radec(259.0, 25.0)
         for _ in range(2):
             with pytest.raises(SunGuard):
@@ -1061,7 +1061,7 @@ def test_a_later_leg_rechecks_the_sun_instead_of_trusting_the_plan():
     sc = MagicMock()
     sc.equ_coord.return_value = (12.0, 20.0)
     sc.capture_rgb.return_value = np.full((8, 8, 3), 120.0, dtype=np.float32)
-    ptr = Pointer(sc, sky, 30, 5)
+    ptr = Pointer(sc, sky, 30, 5, in_sun=False)
 
     legs = []
 
@@ -1109,7 +1109,7 @@ def test_a_route_is_driven_leg_by_leg_not_handed_over_as_one_goto():
     sky = Sky(39.7917, -104.894, 1600)
     sc = MagicMock()
     sc.equ_coord.return_value = (12.0, 20.0)
-    ptr = Pointer(sc, sky, 30, 5)
+    ptr = Pointer(sc, sky, 30, 5, in_sun=False)
 
     legs = []
     with (
@@ -1142,7 +1142,7 @@ def test_avoid_pole_nudges_azimuth_not_altitude():
     from terminus.sweep import Pointer, Sky
 
     sky = Sky(39.7917, -104.894, 1600)
-    ptr = Pointer(MagicMock(), sky, 30, 5)
+    ptr = Pointer(MagicMock(), sky, 30, 5, in_sun=False)
 
     az, alt = ptr.avoid_pole(0.0, 39.7917)  # straight at the pole
     assert alt == 39.7917, "altitude is the measurement and must not be nudged"
@@ -2534,7 +2534,7 @@ def _pointer_with_sun(sun_az, sun_alt, cone=30):
     sky = Sky(39.7917, -104.894, 1600)
     sc = MagicMock()
     sc.equ_coord.return_value = (12.0, 20.0)
-    return Pointer(sc, sky, cone, 5), sky
+    return Pointer(sc, sky, cone, 5, in_sun=False), sky
 
 
 def test_a_column_can_clear_the_cone_and_still_be_unreachable():
@@ -7044,7 +7044,7 @@ def test_a_night_scan_skips_the_pole_band_sample_and_keeps_the_column():
     levels = {60: 860, 55: 900, 50: 950, 45: 1000, 40: 1060, 35: 1130,
               30: 1250, 25: 700, 20: 680, 15: 660, 10: 640, 5: 620, 0: 600}  # fmt: skip
     at = {"alt": None}
-    ptr = Pointer(sc, sky, 30, 5, False)
+    ptr = Pointer(sc, sky, 30, 5, False, in_sun=False)
 
     def point_to(az, alt):
         if abs(alt - 45.0) < 0.6:
@@ -7131,7 +7131,7 @@ def test_both_ways_round_the_ra_circle_are_offered():
     from terminus.sweep import Pointer, Sky, wrap_ra
 
     sky = Sky(39.7917, -104.894, 1600)
-    ptr = Pointer(MagicMock(), sky, 30, 5, True)
+    ptr = Pointer(MagicMock(), sky, 30, 5, True, in_sun=False)
     rd0, rd1 = (2.0, 10.0), (14.0, 40.0)
 
     names = [name for name, _ in ptr.routes(rd0, rd1)]
@@ -7162,7 +7162,7 @@ def test_the_cheapest_safe_route_wins_and_an_unsafe_one_is_never_chosen():
     from terminus.sweep import Pointer, Sky
 
     sky = Sky(39.7917, -104.894, 1600)
-    ptr = Pointer(MagicMock(), sky, 30, 5, True)
+    ptr = Pointer(MagicMock(), sky, 30, 5, True, in_sun=False)
     ptr.route_min_alt = lambda *a, **k: 90.0  # this test is about the Sun, not the floor
     rd0, rd1 = (2.0, 10.0), (8.0, 40.0)
     all_routes = ptr.routes(rd0, rd1)
@@ -7200,7 +7200,7 @@ def test_route_waypoints_are_coordinates_the_mount_can_accept():
 
     from terminus.sweep import Pointer, Sky, wrap_ra
 
-    ptr = Pointer(MagicMock(), Sky(39.7917, -104.894, 1600), 30, 5, True)
+    ptr = Pointer(MagicMock(), Sky(39.7917, -104.894, 1600), 30, 5, True, in_sun=False)
     starts = [(1.0, 20.0), (23.5, 10.0), (12.0, -30.0), (0.1, 5.0)]
     targets = [(22.0, 40.0), (2.0, 60.0), (13.0, -5.0), (23.9, 0.0)]
 
@@ -8134,7 +8134,7 @@ def test_a_dead_channel_after_a_waypoint_is_unreadable_not_a_sun_refusal():
         return (12.0, 20.0) if reads["n"] <= 1 else None
 
     sc.equ_coord = MagicMock(side_effect=equ)
-    ptr = Pointer(sc, sky, 30, 5)
+    ptr = Pointer(sc, sky, 30, 5, in_sun=False)
 
     # The site lives in the LEGACY over-the-top fallback: plan_route must fail,
     # the direct path must be Sun-blocked (first path_min_sep call), and the
@@ -8358,7 +8358,7 @@ def test_a_tube_inside_the_cone_can_still_be_moved_out():
     sc = MagicMock()
     landed = {"rd": sky.altaz_to_radec(*trapped)}
     sc.equ_coord.side_effect = lambda: landed["rd"]
-    ptr = Pointer(sc, sky, 30, 5)
+    ptr = Pointer(sc, sky, 30, 5, in_sun=False)
 
     legs = []
 
@@ -8398,7 +8398,7 @@ def test_the_way_out_is_a_turn_not_a_descent():
             def sun(self, _s=sun_alt):
                 return 270.0, _s
 
-        ptr = Pointer(MagicMock(), FixedSky(39.79, -104.89, 1600), 30, 5, True)
+        ptr = Pointer(MagicMock(), FixedSky(39.79, -104.89, 1600), 30, 5, True, in_sun=False)
         trapped = turned = 0
         for az in range(0, 360, 7):
             for alt in range(-20, 86, 7):
@@ -8461,7 +8461,7 @@ def test_an_escape_that_succeeds_is_verified_against_where_the_tube_ACTUALLY_is(
 
     def trapped(obedient):
         sc = MagicMock()
-        ptr = Pointer(sc, sky, 30, 5, False)
+        ptr = Pointer(sc, sky, 30, 5, False, in_sun=False)
         at = {"az": 70.0, "alt": 20.0}  # 20 deg from the Sun: inside the cone
         ptr.current_azalt = lambda: (at["az"], at["alt"])
 
@@ -8509,7 +8509,7 @@ def test_the_escape_descent_actually_steps_the_mount_down():
     sc = MagicMock()
     # safe_depth = (30 + 5) - 80 -> 0, so the corridor is the horizon itself and
     # the descent target is comfortably above the floor.
-    ptr = Pointer(sc, sky, 30, 5, False)
+    ptr = Pointer(sc, sky, 30, 5, False, in_sun=False)
     at = {"az": 180.0, "alt": 88.0}  # near the zenith, so turning cannot help
     ptr.current_azalt = lambda: (at["az"], at["alt"])
     steps = []
@@ -8550,7 +8550,7 @@ def test_an_escape_turn_never_walks_through_the_pole():
     sc = MagicMock()
     visited = []
 
-    ptr = Pointer(sc, sky, 30, 5, False)
+    ptr = Pointer(sc, sky, 30, 5, False, in_sun=False)
     ptr.current_azalt = lambda: (25.0, 38.0)
 
     def record(ra, dec, *a, **k):
@@ -8597,7 +8597,7 @@ def test_an_escape_that_cannot_reach_its_depth_refuses_instead_of_trying():
     # enough that the depth needed to clear it, 7 degrees below the horizon, is
     # past the floor. That is the exact corner escape_target's fallback exists
     # for, and the corner it commanded blind.
-    ptr = Pointer(sc, sky, 46, 5, False)
+    ptr = Pointer(sc, sky, 46, 5, False, in_sun=False)
     ptr.current_azalt = lambda: (180.0, 89.0)
     commanded = []
     ptr._goto_wait = lambda ra, dec, *a, **k: commanded.append((ra, dec))
@@ -8666,7 +8666,7 @@ def test_the_below_horizon_corridor_is_safe_at_every_azimuth():
             return 270.0, 40.0
 
     sky = HighSun(39.7917, -104.894, 1600)
-    ptr = Pointer(MagicMock(), sky, 30, 5, True)
+    ptr = Pointer(MagicMock(), sky, 30, 5, True, in_sun=False)
     assert ptr.corridor_alt() is not None, "a high Sun leaves the horizon itself clear"
 
     start, end = (230.0, 25.0), (310.0, 25.0)
@@ -8703,7 +8703,7 @@ def test_the_corridor_says_when_the_mount_cannot_reach_it():
             def sun(self, _s=sun_alt):
                 return 270.0, _s
 
-        p = Pointer(MagicMock(), F(39.7917, -104.894, 1600), 30, 5, True)
+        p = Pointer(MagicMock(), F(39.7917, -104.894, 1600), 30, 5, True, in_sun=False)
         p.MIN_ALT_DEG = floor
         return p
 
@@ -8747,7 +8747,7 @@ def test_a_tied_turn_goes_against_the_sun_s_own_drift():
 
     for rate, expected in ((0.2, -1.0), (-0.2, 1.0)):
         sky = DriftingSky(rate, 39.7917, -104.894, 1600)
-        ptr = Pointer(MagicMock(), sky, 30, 5, True)
+        ptr = Pointer(MagicMock(), sky, 30, 5, True, in_sun=False)
         assert (ptr.sun_drift() > 0) == (rate > 0), "the drift must be measured, not guessed"
         # A tube directly above the Sun: both turns are identical by symmetry.
         assert (
@@ -8759,8 +8759,8 @@ def test_a_tied_turn_goes_against_the_sun_s_own_drift():
         def sun(self):
             return 270.0, 20.0
 
-    north = Pointer(MagicMock(), Frozen(39.79, -104.89, 1600), 30, 5, True)
-    south = Pointer(MagicMock(), Frozen(-33.87, 151.21, 1600), 30, 5, True)
+    north = Pointer(MagicMock(), Frozen(39.79, -104.89, 1600), 30, 5, True, in_sun=False)
+    south = Pointer(MagicMock(), Frozen(-33.87, 151.21, 1600), 30, 5, True, in_sun=False)
     assert north.sun_drift() > 0 and south.sun_drift() < 0
     assert north.escape_turn(270.0, 25.0) == -1.0
     assert south.escape_turn(270.0, 25.0) == 1.0
@@ -8808,7 +8808,7 @@ def test_a_goto_that_moves_without_arriving_gives_up_instead_of_extending_foreve
     sc.equ_coord.return_value = (4.551, 60.43)
     sc.call.return_value = {"result": {"mount": {"move_type": "ScopeGoto"}}}
     sc.moving = lambda: Seestar.moving(sc)
-    ptr = Pointer(sc, sky, 30, 5)
+    ptr = Pointer(sc, sky, 30, 5, in_sun=False)
 
     with patch.object(sweep_mod, "time", clock):
         with pytest.raises(PointingError) as exc:
@@ -8838,7 +8838,7 @@ def test_a_mount_that_never_moves_is_reported_differently():
     sc.equ_coord.return_value = (5.759, -90.0)  # parked at the pole, stowed
     sc.call.return_value = {"result": {"mount": {"move_type": "none"}}}
     sc.moving = lambda: Seestar.moving(sc)
-    ptr = Pointer(sc, Sky(39.7917, -104.894, 1600), 30, 5)
+    ptr = Pointer(sc, Sky(39.7917, -104.894, 1600), 30, 5, in_sun=False)
 
     with pytest.raises(PointingError, match="never moved toward it at all"):
         ptr._goto_wait(8.604, 60.43, 0.1)
@@ -10106,7 +10106,7 @@ def test_sun_check_refuses_a_target_inside_the_cone_and_allows_one_outside():
 
     from terminus.sweep import Pointer, Sky, SunGuard
 
-    ptr = Pointer(MagicMock(), Sky(39.7917, -104.894, 1600), 30, 5)
+    ptr = Pointer(MagicMock(), Sky(39.7917, -104.894, 1600), 30, 5, in_sun=False)
     with patch.object(Sky, "sun", lambda self, when=None: (180.0, 40.0)):
         with pytest.raises(SunGuard, match="from Sun"):
             ptr._sun_check(180.0, 40.0)

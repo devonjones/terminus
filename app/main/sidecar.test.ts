@@ -7,7 +7,7 @@ const logStream = new PassThrough();
 vi.mock("node:fs", () => ({ createWriteStream: () => logStream }));
 
 import { spawn } from "node:child_process";
-import { request, startSidecar, stopSidecar, view } from "./sidecar";
+import { request, setSunMode, startSidecar, stopSidecar, view } from "./sidecar";
 
 class FakeProc extends EventEmitter {
   stdin = new PassThrough();
@@ -221,5 +221,25 @@ describe("view", () => {
     );
     await expect(view(sc, "/site/disc")).rejects.toThrow("fetch failed: connect ECONNREFUSED");
     await expect(request(sc, "/state")).rejects.toThrow("fetch failed: connect ECONNREFUSED");
+  });
+});
+
+describe("setSunMode", () => {
+  const sc = () => ({ url: "http://x", token: "t", version: "0", proc: proc as never });
+  const says = (sun_mode: string) => ({ ok: true, json: async () => ({ sun_mode }) });
+
+  it("says it on stdin, never over HTTP, and waits until the engine has it", async () => {
+    fetchMock.mockResolvedValueOnce(says("sun")).mockResolvedValue(says("shade"));
+    await expect(setSunMode(sc(), "shade")).resolves.toMatchObject({ sun_mode: "shade" });
+    expect(String(proc.stdin.read())).toBe("shade\n");
+    expect(fetchMock.mock.calls.every(([, init]) => init.method === "GET")).toBe(true);
+  });
+
+  it("fails when the engine does not take it", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockResolvedValue(says("shade"));
+    const p = expect(setSunMode(sc(), "sun")).rejects.toThrow("did not switch to in sun");
+    await vi.runAllTimersAsync();
+    await p;
   });
 });

@@ -272,9 +272,9 @@ def test_a_park_in_daylight_is_planned_again_after_a_long_wait(night, capsys, mo
     def answer(n):
         if n == 2:
             night.sun = 20.0  # in the south: clear of the park, which goes north
-        if n == 3:
-            night.clock.now += 3600.0  # the first question of the park
-        return ""
+        if n == 4:
+            night.clock.now += 3600.0  # the first move of the park, after "is it in shade?"
+        return "shade"
 
     night.answer = answer
     mount = Mount(night.clock)
@@ -283,6 +283,23 @@ def test_a_park_in_daylight_is_planned_again_after_a_long_wait(night, capsys, mo
     out = capsys.readouterr().out
     assert "it must be under -10" in out and "Planning the park again" in out
     assert len(planned) == 3, "in the dry plan, before the wait and after it"
+
+
+def test_by_day_it_parks_only_if_the_person_says_shade(night, capsys, monkeypatch):
+    monkeypatch.setattr(Sky, "sun", lambda self, when=None: (180.0, night.sun))
+
+    def answer(n):
+        if n == 2:
+            night.sun = 20.0
+        return ""
+
+    night.answer = answer
+    mount = Mount(night.clock)
+    mount.start = (6.0, 80.0)
+    night.go(mount)
+    out = capsys.readouterr().out
+    assert "not parking: the telescope is in direct sun" in out and "THE ARM IS NOT CLOSED" in out
+    assert len(mount.gotos) <= 1
 
 
 @pytest.mark.parametrize("claims", [False, True])

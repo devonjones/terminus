@@ -26,6 +26,7 @@ const h = vi.hoisted(() => {
     stopSidecar: vi.fn(async () => {}),
     request: vi.fn(async (_sc: unknown, p: string, body?: unknown) => ({ p, body })),
     view: vi.fn(async (_sc: unknown, p: string) => ({ view: p })),
+    setSunMode: vi.fn(),
     showOpenDialog: vi.fn(),
     showMessageBox: vi.fn(async () => ({ response: 1 })),
     // No vendored Hugin, whatever this checkout holds.
@@ -59,6 +60,7 @@ vi.mock("./sidecar", () => ({
   startSidecar: h.startSidecar,
   stopSidecar: h.stopSidecar,
   request: h.request,
+  setSunMode: h.setSunMode,
   view: h.view,
 }));
 
@@ -317,6 +319,26 @@ describe("site IPC", () => {
     await boot();
     await call("site:create", ["/p/a.jpg"]);
     expect((h.request.mock.calls[0] as unknown[])[3]).toBe(10 * 60_000);
+  });
+
+  it("asks the person before it says shade, and never to say sun", async () => {
+    await boot();
+    h.showMessageBox.mockReset();
+    h.showMessageBox.mockResolvedValueOnce({ response: 0 });
+    await call("scope:sun-mode", "shade");
+    expect(h.setSunMode).not.toHaveBeenCalled();
+    const asked = (h.showMessageBox.mock.calls[0] as unknown[]).at(-1) as {
+      defaultId: number;
+      cancelId: number;
+    };
+    expect([asked.defaultId, asked.cancelId]).toEqual([0, 0]);
+    h.showMessageBox.mockResolvedValueOnce({ response: 1 });
+    await call("scope:sun-mode", "shade");
+    expect(h.setSunMode.mock.calls.map((c: unknown[]) => c[1])).toEqual(["shade"]);
+    await call("scope:sun-mode", "sun");
+    expect(h.setSunMode.mock.calls.map((c: unknown[]) => c[1])).toEqual(["shade", "sun"]);
+    expect(h.showMessageBox).toHaveBeenCalledTimes(2);
+    await expect(call("scope:sun-mode", "moon")).rejects.toThrow("expected sun or shade");
   });
 
   it("the file dialog picks the photos; cancelling creates nothing", async () => {

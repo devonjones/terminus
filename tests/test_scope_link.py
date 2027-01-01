@@ -60,6 +60,9 @@ class FakeLink:
         return {"link": "alpaca", "host": self.host, "eq": True, "az": 180.0, "alt": 30.0,
                 "stowed": False, "moving": False, "sun": {"az": 290.0, "alt": -30.0}, "cone": 30.0}  # fmt: skip
 
+    def set_in_sun(self, in_sun):
+        self.in_sun = in_sun
+
     def park(self):
         self.calls.append("park")
         if self.fail:
@@ -258,6 +261,7 @@ class _Ptr(Pointer):
 
     def __init__(self, sc, lat=39.8, stow_sep=180.0):
         self.sc, self.dry, self.cone, self.route = sc, False, 30.0, []
+        self.in_sun = False
         self.sky = Sky(lat, -104.9)
         self.stow_sep = stow_sep
 
@@ -434,7 +438,7 @@ def test_only_the_south_pole_is_stowed():
 def test_an_unreadable_pointing_is_not_taken_for_the_zenith():
     sc = FakeMount()
     sc.rd = None
-    ptr = Pointer(sc, Sky(39.79, -104.89), 30, 5)
+    ptr = Pointer(sc, Sky(39.79, -104.89), 30, 5, in_sun=False)
     with pytest.raises(PointingUnreadable):
         ptr.current_azalt()
 
@@ -484,7 +488,7 @@ def test_routes_stay_above_the_mounts_floor(monkeypatch):
     """2026-10-07: the only Sun-safe route west ran the RA axis the long way, through
     alt -36.6, and Alpaca refused it as below the horizon."""
     sky = _morning(monkeypatch)
-    ptr = Pointer(_Mount(None), sky, 30.0, 5.0)
+    ptr = Pointer(_Mount(None), sky, 30.0, 5.0, in_sun=False)
     here = sky.altaz_to_radec(75.8, 1.2)
     west = sky.altaz_to_radec(260.0, 30.0)
     ptr.MIN_ALT_DEG = -90.0
@@ -509,7 +513,9 @@ def test_a_link_declares_its_mounts_floors():
 
     link = scopes.AlpacaScope("h", connect=AlpacaLike)
     assert (link.ptr.MIN_ALT_DEG, link.ptr.ESCAPE_TURN_FLOOR_DEG) == (0.0, 5.0)
-    plain = Pointer(MagicMock(), Sky(39.8, -104.9), 30, 5)  # the native link declares nothing
+    plain = Pointer(
+        MagicMock(), Sky(39.8, -104.9), 30, 5, in_sun=False
+    )  # the native link declares nothing
     assert (plain.MIN_ALT_DEG, plain.ESCAPE_TURN_FLOOR_DEG) == (-5.0, None)
 
 
@@ -619,7 +625,7 @@ def test_an_escape_never_climbs_toward_the_sun(monkeypatch):
     sky = _morning(monkeypatch)
     mount = _Mount(sky.altaz_to_radec(86.8, 2.7))
     with pytest.raises(SunGuard, match="nearer the Sun"):
-        Pointer(mount, sky, 30.0, 5.0).escape()
+        Pointer(mount, sky, 30.0, 5.0, in_sun=False).escape()
     assert mount.gotos == []
 
 
@@ -633,7 +639,7 @@ def test_an_escape_gains_separation_at_every_step(monkeypatch):
     assert -3.0 < salt < 1.0
     mount = _Mount(sky.altaz_to_radec(saz - 10.0, 1.0))
     start = ang_sep(saz - 10.0, 1.0, saz, salt)
-    Pointer(mount, sky, 30.0, 5.0).escape()
+    Pointer(mount, sky, 30.0, 5.0, in_sun=False).escape()
     seps = [ang_sep(*sky.radec_to_altaz(*g), saz, salt) for g in mount.gotos]
     assert mount.gotos and min(seps) >= start
     assert seps == sorted(seps)
@@ -647,7 +653,7 @@ def test_an_escape_turn_stops_at_the_first_step_clear_at_the_altitude_it_flies(m
     sky = _morning(monkeypatch, "2026-10-07T13:00:00Z")
     saz, salt = sky.sun()
     mount = _Mount(sky.altaz_to_radec(saz - 9.5, 1.0))  # one step lands between the two
-    ptr = Pointer(mount, sky, 30.0, 1.0)
+    ptr = Pointer(mount, sky, 30.0, 1.0, in_sun=False)
     ptr.escape()
     pts = [sky.radec_to_altaz(*g) for g in mount.gotos]
     climb = [p for p in pts if abs(((p[0] - saz + 9.5 + 180) % 360) - 180) < 0.05]
@@ -749,7 +755,7 @@ def test_a_detour_reaches_what_was_refused(monkeypatch, when, start, target, mou
     _morning(monkeypatch, when)
     sky = Sky(40.0, -105.0)
     mount = mount_type(tuple(map(float, sky.altaz_to_radec(*start))))
-    ptr = Pointer(mount, sky, 30.0, 5.0)
+    ptr = Pointer(mount, sky, 30.0, 5.0, in_sun=False)
     ptr.MIN_ALT_DEG = 0.0
     flown = _record_flight(monkeypatch, ptr)
     az, alt = ptr.point_to(*target)
@@ -835,11 +841,14 @@ def test_each_leg_is_checked_in_every_axis_order(monkeypatch, nearest):
         "ra_first": [(waypoint[0], here[1]), waypoint],
         "dec_first": [(here[0], waypoint[1]), waypoint],
     }
-    seps = {k: Pointer(None, sky, 1.0, 5.0).route_min_sep(here, w) for k, w in orders.items()}
+    seps = {
+        k: Pointer(None, sky, 1.0, 5.0, in_sun=False).route_min_sep(here, w)
+        for k, w in orders.items()
+    }
     closest = seps.pop(nearest)
     assert closest + 1.0 < min(seps.values()), "only this order comes near"
     for cone, flies in ((closest + 0.1, False), (closest - 0.1, True)):
-        ptr = Pointer(_Mount(here), sky, cone, 5.0)
+        ptr = Pointer(_Mount(here), sky, cone, 5.0, in_sun=False)
         ptr.MIN_ALT_DEG = -90.0
         with nullcontext() if flies else pytest.raises(SunGuard, match="stopped being safe"):
             ptr.point_to(waypoint[0] * 15.0, waypoint[1])
@@ -850,7 +859,7 @@ def test_the_legs_still_to_come_are_checked_before_the_first_one(monkeypatch):
     """The Sun sits beside the second leg, so the mount must not even start."""
     sky = _morning(monkeypatch)
     _fly_this_route(monkeypatch, sky, (12.0, 45.0), [(10.0, 40.0), (13.0, 40.0)])
-    ptr = Pointer(_Mount((10.0, 0.0)), sky, 10.0, 5.0)
+    ptr = Pointer(_Mount((10.0, 0.0)), sky, 10.0, 5.0, in_sun=False)
     ptr.MIN_ALT_DEG = -90.0
     with pytest.raises(SunGuard, match="stopped being safe"):
         ptr.point_to(13.0 * 15.0, 40.0)
@@ -863,7 +872,7 @@ def test_a_detour_that_only_just_clears_the_cone_is_refused(monkeypatch):
     _morning(monkeypatch, "2026-08-05T23:30:00Z")
     sky = Sky(40.0, -105.0)
     ends = sky.altaz_to_radec(235, 20), sky.altaz_to_radec(290, 55)
-    ptr = Pointer(_Mount(ends[0]), sky, 30.0, 5.0)
+    ptr = Pointer(_Mount(ends[0]), sky, 30.0, 5.0, in_sun=False)
     assert max(ptr.route_min_sep(ends[0], w) for _n, w in ptr.detours(*ends)) > 30.0
     with pytest.raises(SunGuard, match="no Sun-safe path"):
         ptr.point_to(290.0, 55.0)
@@ -874,7 +883,7 @@ def test_a_detour_near_the_pole_needs_the_margin_of_its_highest_declination(monk
     """The start is at Dec 87. Planned with 0.6 deg to spare, this slew got a route that
     passes at 33 deg; with bad landings it flew at 26."""
     sky = _morning(monkeypatch, "2026-09-08T13:26:00Z")
-    ptr = Pointer(_Mount(None), sky, 30.0, 5.0)
+    ptr = Pointer(_Mount(None), sky, 30.0, 5.0, in_sun=False)
     ptr.MIN_ALT_DEG = 0.0
     here, there = sky.altaz_to_radec(1.82, 37.10), sky.altaz_to_radec(123.65, 13.58)
     with monkeypatch.context() as m:
@@ -899,7 +908,7 @@ def test_no_landing_of_an_accepted_direct_slew_comes_inside_the_cone(monkeypatch
             dra = 0.0  # one axis only: a landing off to the side is then the whole RA move
         sun = rng.uniform(0, 24), rng.uniform(-24, 24)
         _work_in_radec(monkeypatch, sky, (sun[0], max(sun[1], 0.0)))
-        checked = Pointer(None, sky, 30.0, 5.0).path_min_sep(
+        checked = Pointer(None, sky, 30.0, 5.0, in_sun=False).path_min_sep(
             (ra0, dec0), ((ra0 + dra / 15) % 24, dec1)
         )
         if checked < 30.0:
@@ -920,7 +929,7 @@ def test_no_landing_of_an_accepted_direct_slew_comes_inside_the_cone(monkeypatch
 def _pointer_at(monkeypatch, sun, start, cone=30.0):
     sky = _morning(monkeypatch)
     _work_in_radec(monkeypatch, sky, sun)
-    ptr = Pointer(_Mount(start), sky, cone, 5.0)
+    ptr = Pointer(_Mount(start), sky, cone, 5.0, in_sun=False)
     ptr.MIN_ALT_DEG = -90.0
     return ptr
 
@@ -998,7 +1007,7 @@ def _near_the_sun(monkeypatch, mount=None):
     """2026-09-10 21:20 UTC: 31.4 deg from the Sun, no route to the park position."""
     sky = _morning(monkeypatch, "2026-09-10T21:20:00Z")
     start = tuple(map(float, sky.altaz_to_radec(250.0, 15.0)))
-    return Pointer((mount or _Mount)(start), sky, 30.0, 5.0), start
+    return Pointer((mount or _Mount)(start), sky, 30.0, 5.0, in_sun=False), start
 
 
 def _sun_seps(ptr, points):
@@ -1019,7 +1028,9 @@ def test_turning_away_goes_as_far_as_a_target_beside_the_pole_needs(monkeypatch)
     """At latitude 25 the park position is beside the pole: 12.4 deg of room, not 5."""
     _morning(monkeypatch, "2026-02-06T23:09:00Z")
     sky = Sky(25.0, -105.0)
-    ptr = Pointer(_Mount(tuple(map(float, sky.altaz_to_radec(274.0, 7.0)))), sky, 30.0, 5.0)
+    ptr = Pointer(
+        _Mount(tuple(map(float, sky.altaz_to_radec(274.0, 7.0)))), sky, 30.0, 5.0, in_sun=False
+    )
     assert 30.0 < ang_sep(274.0, 7.0, *sky.sun()) < 35.0
     ptr.point_to(0.0, 25.0)
     assert ang_sep(*sky.radec_to_altaz(*ptr.sc.rd), 0.0, 25.0) < 3.0  # avoid_pole's offset
@@ -1220,7 +1231,7 @@ def test_a_second_leg_that_became_unsafe_gives_both_distances(monkeypatch):
 
 def test_a_detour_is_a_last_resort_and_keeps_well_away_from_the_sun(monkeypatch):
     sky = _morning(monkeypatch, "2026-12-21T19:44:00Z")
-    ptr = Pointer(_Mount(None), sky, 30.0, 5.0)
+    ptr = Pointer(_Mount(None), sky, 30.0, 5.0, in_sun=False)
     here, there = sky.altaz_to_radec(255, 25), sky.altaz_to_radec(105, 20)
     name, route, _cost = ptr.plan_route(here, there)
     assert name.startswith("via_")
@@ -1235,7 +1246,7 @@ def test_a_detour_is_a_last_resort_and_keeps_well_away_from_the_sun(monkeypatch)
 )
 def test_a_refusal_says_where_the_sun_is_and_what_was_tried(monkeypatch, floor, under):
     sky = _morning(monkeypatch)
-    ptr = Pointer(_Mount(sky.altaz_to_radec(75.8, 1.2)), sky, 30.0, 5.0)
+    ptr = Pointer(_Mount(sky.altaz_to_radec(75.8, 1.2)), sky, 30.0, 5.0, in_sun=False)
     ptr.MIN_ALT_DEG = floor
     monkeypatch.setattr(Pointer, "_safe_routes", lambda *a: [])
     monkeypatch.setattr(Pointer, "path_min_sep", lambda *a, margin=None: 12.7)

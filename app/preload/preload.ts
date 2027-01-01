@@ -29,6 +29,7 @@ const api: TerminusApi = {
   parkScope: () => ipcRenderer.invoke("scope:park"),
   disconnectScope: () => ipcRenderer.invoke("scope:disconnect"),
   pointScope: (az, alt) => ipcRenderer.invoke("scope:point", az, alt),
+  setSunMode: (mode) => ipcRenderer.invoke("scope:sun-mode", mode),
   takeFrame: (exposureMs) => ipcRenderer.invoke("scope:frame", exposureMs),
   framePreview: () => ipcRenderer.invoke("scope:frame-preview"),
   columns: () => ipcRenderer.invoke("site:columns"),

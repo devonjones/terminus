@@ -270,7 +270,7 @@ def pretend_sun(sky, rd, target):
 
 def pointer(link, sky):
     real = isinstance(link, Recorder) and link.ask
-    ptr = (Pointer if real else Planner)(link, sky, CONE, STEP)
+    ptr = (Pointer if real else Planner)(link, sky, CONE, STEP, in_sun=False)
     ptr.MIN_ALT_DEG = LOWEST + 1.0
     return ptr
 
@@ -351,7 +351,12 @@ def _park(link, sky):
     say("Parking")
     link.parking, link.stop_after = True, None
     try:
-        (Pointer if link.ask else Planner)(link, sky, CONE, STEP).park()
+        in_sun = True  # by day, until the person beside it says otherwise (LESSONS D-19)
+        if link.ask and sky.sun()[1] >= SUN_SAFE_ALT:
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)
+            said = input("    The Sun is up. Type shade if the scope stands in shade, else Enter: ")
+            in_sun = said.strip().lower() != "shade"
+        (Pointer if link.ask else Planner)(link, sky, CONE, STEP, in_sun=in_sun).park()
         for _ in range(5):  # a park can be reported and not happen: look for a while
             time.sleep(1.0 if link.ask else 0.0)
             if not is_stowed(link.equ_coord()):

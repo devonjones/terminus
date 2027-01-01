@@ -144,6 +144,7 @@ function fakeApi(over: Partial<TerminusApi> = {}): TerminusApi {
     parkScope: vi.fn(async () => linked({ stowed: true })),
     disconnectScope: vi.fn(async () => (st = { ...st, scope: { link: "none", host: null } })),
     pointScope: vi.fn(async (az: number, alt: number) => linked({ az, alt })),
+    setSunMode: vi.fn(async (mode: "sun" | "shade") => (st = { ...st, sun_mode: mode })),
     takeFrame: vi.fn(async (ms: number) => ({ exposure_ms: ms, median: 19360, saturated: 0 })),
     framePreview: vi.fn(async () => new Uint8Array([0xff, 0xd8])),
     columns: vi.fn(async () => null),
@@ -1090,7 +1091,7 @@ describe("connect", () => {
     expect((getByRole(root, "button", { name: "Park" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("says to work in shade while the Sun is up, and not at night", async () => {
+  it("says what direct sun and shade mean while the Sun is up, and not at night", async () => {
     let on = false;
     let sunAlt = 20;
     const api = fakeApi({
@@ -1098,15 +1099,48 @@ describe("connect", () => {
         on ? linked({ sun: { az: 120, alt: sunAlt } }) : { link: "none" as const },
       ),
     });
+    api.parkScope = vi.fn(async () => linked({ sun: { az: 120, alt: sunAlt } }));
     const connect = api.connectScope;
     api.connectScope = vi.fn(async (host: string) => ((on = true), connect(host)));
     await mount(root, api);
     getByRole(root, "button", { name: "Find telescopes" }).click();
     (await findByRole(root, "button", { name: "Connect to 10.5.2.65" })).click();
-    await findByText(root, /The Sun is up. Run with the scope in shade/);
+    await findByText(root, /counts as in direct sun: terminus points nowhere within 90°/);
+    expect(root.textContent).toContain("90° of azimuth");
+    getByRole(root, "button", { name: "It is in shade…" }).click();
+    await findByText(root, /Run with the scope in shade/);
+    expect(api.setSunMode).toHaveBeenLastCalledWith("shade");
+    getByRole(root, "button", { name: "It is in direct sun" }).click();
+    await findByText(root, /counts as in direct sun/);
+    expect(api.setSunMode).toHaveBeenLastCalledWith("sun");
+    sunAlt = -2; // the rule still holds here
+    getByRole(root, "button", { name: "Park" }).click();
+    await findByText(root, /^az 120.* alt -2/);
+    expect(root.textContent).toContain("counts as in direct sun");
     sunAlt = -20;
     getByRole(root, "button", { name: "Park" }).click();
-    await waitFor(() => expect(root.textContent).not.toContain("The Sun is up"));
+    await findByText(root, "no limit: it is down");
+    expect(root.textContent).not.toContain("counts as in direct sun");
+  });
+
+  it("says when a slew turned the tube away from the Sun, and switches during one", async () => {
+    let finish: (s: ScopeStatus) => void = () => {};
+    const api = fakeApi({
+      pointScope: vi.fn(() => new Promise<ScopeStatus>((r) => (finish = r))),
+    });
+    await mount(root, api);
+    getByRole(root, "button", { name: "Find telescopes" }).click();
+    (await findByRole(root, "button", { name: "Connect to 10.5.2.65" })).click();
+    (await findByRole(root, "button", { name: "It is in shade…" })).click();
+    (await findByRole(root, "button", { name: "It is in direct sun" })).click();
+    (getByRole(root, "spinbutton", { name: "Azimuth" }) as HTMLInputElement).value = "110";
+    (getByRole(root, "spinbutton", { name: "Altitude" }) as HTMLInputElement).value = "15";
+    getByRole(root, "button", { name: "Go" }).click();
+    await waitFor(() => expect(api.pointScope).toHaveBeenCalled());
+    getByRole(root, "button", { name: "It is in shade…" }).click();
+    await waitFor(() => expect(api.setSunMode).toHaveBeenCalledTimes(3));
+    finish(linked({ notice: "The tube was turned away from the Sun." }));
+    await findByText(root, "The tube was turned away from the Sun.");
   });
 
   it("warns when the mount is not in EQ mode", async () => {

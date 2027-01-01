@@ -369,6 +369,7 @@ export async function mount(root: HTMLElement, api: TerminusApi): Promise<void> 
   const scopeProps = () => ({
     linked: v.st.scope.link !== "none",
     status: v.scope,
+    sunMode: v.st.sun_mode,
     found: v.found,
     busy: v.scopeBusy,
     frame: v.frame,
@@ -392,6 +393,12 @@ export async function mount(root: HTMLElement, api: TerminusApi): Promise<void> 
         v.st = await api.connectScope(host);
         await readScope();
       }),
+    // Not through scopeAct: it must work in the middle of a slew.
+    onSunMode: (mode: AppState["sun_mode"]) =>
+      void api
+        .setSunMode(mode)
+        .then((st) => ((v.st = st), render()))
+        .catch(fail),
     onPark: () =>
       scopeAct("Parking: clearing the Sun, then closing the arm…", async () => {
         v.scope = await api.parkScope();

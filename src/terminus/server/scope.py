@@ -76,6 +76,9 @@ class NoScope:
     def status(self):
         return {"link": self.link}
 
+    def set_in_sun(self, in_sun):
+        pass
+
     def park(self):
         log.info("park: no scope linked, nothing to park")
 
@@ -129,7 +132,7 @@ class AlpacaScope:
         lon, lat = self.sc.location()
         self.sky = Sky(lat, lon)
         sw = SWEEP_DEFAULTS
-        self.ptr = Pointer(self.sc, self.sky, sw["sun_cone_deg"], sw["slew_step_deg"])
+        self.ptr = Pointer(self.sc, self.sky, sw["sun_cone_deg"], sw["slew_step_deg"], in_sun=True)
         self.last = None
 
     def status(self):
@@ -149,7 +152,11 @@ class AlpacaScope:
             "moving": self.sc.moving(),
             "sun": {"az": round(saz, 1), "alt": round(salt, 1)},
             "cone": self.ptr.cone,
+            "notice": self.ptr.notice,
         }
+
+    def set_in_sun(self, in_sun):
+        self.ptr.in_sun = in_sun
 
     def park(self):
         self.ptr.park()

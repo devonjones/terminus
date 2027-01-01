@@ -373,6 +373,7 @@ terminus point 75 20 --expose 2    # ...then take a 2 s raw frame (--save f.npy 
 terminus classify                  # sky / vegetation / structure at current pointing
 terminus sweep                     # full sweep -> horizon_mask.yaml + .hrz + .txt
 terminus park                      # Sun-guarded to alt 25 toward the up pole, then close the arm
+terminus --in-shade park           # by day it parks only so, and only say it if it IS in shade (see Safety)
 terminus unpark                    # open the arm: native link only, Sun down only
 ```
 
@@ -452,7 +453,22 @@ however the two axes run, so the tube cannot arc through the Sun on the way; a l
 route re-checks clearance after each leg lands, since a long slew can take
 minutes. If a slew or a park has no safe way because the tube is just outside the cone,
 it first steps away from the Sun and tries once more. A park that still fails in daylight
-leaves the arm open and says so: cover the scope or turn it away by hand. Even so:
+leaves the arm open and says so: cover the scope or turn it away by hand.
+
+**By day the telescope counts as in direct sun unless you say otherwise.** Then nothing may
+point or pass within 90° of the Sun's azimuth, and terminus does not park. A tube that is
+already on the Sun's side is turned away in small steps if every step surely leads away from
+the Sun; if not, terminus moves nothing and tells you what to do by hand. When the telescope
+stands in shade, say so for that run:
+
+```bash
+terminus --in-shade sweep
+```
+
+The config file cannot set this, and the app has a switch that starts at direct sun. `--in-shade`
+is the word of a person who can see the telescope: a script or an AI agent must not add it by itself.
+
+Even so:
 **run it with the scope in shade or well away from the Sun's part of the sky**,
 and keep a solar-safe cap/dew shield on. Pointing a small refractor at the Sun can destroy the sensor. Use at your own risk.
 

@@ -31,7 +31,8 @@ and refuses a sidecar whose version differs from `package.json`, so bump
 named IPC functions, and main checks each argument before forwarding it.
 
 Quitting closes the sidecar's stdin, and the sidecar parks the scope and
-exits. If the main process crashes, the OS closes the pipe, so the sidecar
+exits. By day it parks only if switched to shade (see Telescope); otherwise the arm
+stays open and the app warns. If the main process crashes, the OS closes the pipe, so the sidecar
 still parks. A kill (the fallback after 5 min) skips the park on Windows.
 
 While a telescope is linked the sites folder holds `telescope-open-<host>`. A
@@ -116,6 +117,13 @@ and then stows. Disconnecting parks first, and a park that fails keeps the
 link. Pointing is read from RA/Dec: in EQ mode the mount's own alt/az is not
 trusted. Alpaca cannot open the arm, so the tab says to open it in the
 Seestar app.
+
+The tab also says whether the telescope stands in direct sun or in shade, and every start
+counts as direct sun (see Safety in the main README). Switching to shade asks in a native
+dialog, and the main process tells the sidecar on its stdin (`sun` or `shade`, one per
+line): no HTTP route can set it. In direct sun by day the sidecar cannot park, so
+"Park and disconnect" keeps the link until someone has put the telescope in shade, or covered
+it, and switched to shade.
 
 ## Develop
 

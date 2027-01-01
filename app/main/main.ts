@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AppState } from "../src/api/types";
-import { request, startSidecar, stopSidecar, view, type Sidecar } from "./sidecar";
+import { request, setSunMode, startSidecar, stopSidecar, view, type Sidecar } from "./sidecar";
 
 // Dev mode exposes the Chromium DevTools protocol on 127.0.0.1 (Chromium's
 // default bind) so Playwright can drive the real window, and the sidecar's
@@ -28,7 +28,8 @@ const WHAT_TO_DO =
   "Check that its arm is closed. If it is still moving, let it finish. If it is open in daylight, " +
   "cover it, or turn the whole telescope so that it faces away from the Sun. Do not park it from " +
   "another app while it is uncovered in daylight: that may swing it past the Sun. Once it is " +
-  "covered, or after dark, connect to it in terminus and press Park.";
+  "covered, or after dark, connect to it in terminus and press Park. By day, first press " +
+  "“It is in shade…” there.";
 let warning = false;
 
 async function warnIfLeftOpen() {
@@ -164,6 +165,27 @@ function registerIpc(sc: Sidecar, win: () => BrowserWindow | undefined) {
     const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
     if (!num(az) || !num(alt)) throw new Error("az and alt must be numbers");
     return request(sc, "/scope/point", { az, alt }, SCOPE_MOTION_MS);
+  });
+  // Asked here, in a native dialog, so that neither the page nor a script driving it
+  // can answer for the person at the telescope.
+  handle("scope:sun-mode", async (mode) => {
+    if (mode !== "sun" && mode !== "shade") throw new Error("expected sun or shade");
+    if (mode === "shade") {
+      const opts = {
+        type: "warning" as const,
+        message: "Is the telescope in shade, or covered?",
+        detail:
+          "Look at it before you answer. In shade, terminus may point anywhere outside 30° of " +
+          "the Sun. If sunlight then reaches the telescope, switch back at once.",
+        buttons: ["Cancel", "It is in shade"],
+        defaultId: 0,
+        cancelId: 0,
+      };
+      const w = win();
+      const { response } = await (w ? dialog.showMessageBox(w, opts) : dialog.showMessageBox(opts));
+      if (response !== 1) return request<AppState>(sc, "/state");
+    }
+    return setSunMode(sc, mode);
   });
   handle("scope:frame", (ms) => {
     if (typeof ms !== "number" || !Number.isFinite(ms))

@@ -268,11 +268,11 @@ def run_pipeline(d, kind="build", run=None):
         run(argv)
 
 
-def _poll_until_closed(every_s=1.0):
+def _poll_until_closed(every_s=1.0, on_bytes=None):
     """Return once the writer of our stdin pipe has gone, without ever blocking
     in a read. On Windows a thread parked in ReadFile on stdin hung the main
     thread's import of scipy's BLAS (py-spy, 2026-10-06), so this thread only
-    peeks at the pipe."""
+    peeks at the pipe, and reads only what is already there, for `on_bytes`."""
     import ctypes
     import msvcrt
     import time
@@ -281,7 +281,10 @@ def _poll_until_closed(every_s=1.0):
     peek = ctypes.WinDLL("kernel32", use_last_error=True).PeekNamedPipe
     avail = ctypes.c_ulong()
     while peek(ctypes.c_void_p(handle), None, 0, None, ctypes.byref(avail), None):
-        time.sleep(every_s)  # the pipe is still open (and nothing is ever written)
+        if on_bytes and avail.value:
+            on_bytes(os.read(sys.stdin.fileno(), avail.value))
+        else:
+            time.sleep(every_s)  # the pipe is still open
     error = ctypes.get_last_error()
     if error != 109:  # ERROR_BROKEN_PIPE: the writer has gone, which is the point
         log.warning("stdin is not a pipe we can watch (Windows error %d): stopping", error)
