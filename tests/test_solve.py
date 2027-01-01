@@ -77,7 +77,7 @@ def test_a_solve_waits_for_the_answer_and_converts_it_from_jnow(monkeypatch):
 
 def test_the_previous_result_is_not_taken_for_the_new_one(monkeypatch):
     new = SOLVED | {"ra_dec": [6.0, 30.0]}
-    sc = native(monkeypatch, ok(SOLVED), [ok(SOLVED), ok(SOLVED), ok(new)])
+    sc = native(monkeypatch, ok(SOLVED), [{"timeout": "x"}, ok(SOLVED), ok(new)])
     assert np.allclose(sc.solve(), jnow_to_icrs(6.0, 30.0), atol=1e-5)
 
 
