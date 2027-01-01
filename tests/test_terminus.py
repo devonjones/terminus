@@ -1530,7 +1530,7 @@ def test_cli_saves_the_partial_mask_and_still_fails(tmp_path):
         },
     }
     args = SimpleNamespace(
-        dry_run=True, out=str(out), frames=None, az_start=0, az_end=350, no_export=True
+        dry_run=False, out=str(out), frames=None, az_start=0, az_end=350, no_export=True
     )
 
     with patch.object(cli, "run_sweep", side_effect=err):
@@ -1663,7 +1663,7 @@ def test_a_pointing_error_without_a_sweep_behind_it_still_saves_and_exits():
     sc = MagicMock()
     sc.is_eq_mode.return_value = True
     args = SimpleNamespace(
-        dry_run=True, out=None, frames=None, az_start=0, az_end=350, no_export=True
+        dry_run=False, out=None, frames=None, az_start=0, az_end=350, no_export=True
     )
     cfg = {
         "site": {"lat": 39.79, "lon": -104.89},
@@ -1821,7 +1821,7 @@ def test_an_aborted_sweep_still_exports(tmp_path):
         },
     }
     args = SimpleNamespace(
-        dry_run=True, out=str(out), frames=None, az_start=0, az_end=350, no_export=False
+        dry_run=False, out=str(out), frames=None, az_start=0, az_end=350, no_export=False
     )
     with patch.object(cli, "run_sweep", side_effect=err):
         with pytest.raises(SystemExit) as info:
@@ -3405,7 +3405,7 @@ def test_an_explicit_sweep_merges_rather_than_replaces(tmp_path, monkeypatch):
                   "clear_thresh": 0.6},
     }  # fmt: skip
     args = SimpleNamespace(
-        dry_run=True, out=str(out), frames=None, az_start=0, az_end=350,
+        dry_run=False, out=str(out), frames=None, az_start=0, az_end=350,
         no_export=True, azimuths="90,270",
     )  # fmt: skip
 
@@ -3438,13 +3438,190 @@ def test_a_full_sweep_still_replaces(tmp_path):
                   "clear_thresh": 0.6},
     }  # fmt: skip
     args = SimpleNamespace(
-        dry_run=True, out=str(out), frames=None, az_start=0, az_end=350,
+        dry_run=False, out=str(out), frames=None, az_start=0, az_end=350,
         no_export=True, azimuths=None,
     )  # fmt: skip
     with patch.object(cli, "run_sweep", return_value=({45: (12.0, "tree")}, [], {})):
         cli.cmd_sweep(sc, cfg, args)
     _, cols = load_columns(str(out))
     assert sorted(cols) == [45], "a full sweep writes what it measured"
+
+
+@pytest.mark.parametrize("end", ["finished", "abandoned", "window closed"])
+def test_a_replaced_mask_is_kept_every_time(tmp_path, monkeypatch, capsys, end):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from terminus import cli
+    from terminus.export import load_columns
+    from terminus.sweep import PointingError
+
+    def run_sweep(*args, **kwargs):
+        if end != "abandoned":
+            return {90: (1.0, "tree")}, [], {}
+        e = PointingError("the mount is not tracking commands")
+        e.partial = ({90: (1.0, "tree")}, [], {})
+        raise e
+
+    monkeypatch.setattr(cli, "run_sweep", run_sweep)
+    monkeypatch.setattr(
+        cli, "_sun_deadline", lambda *a: SimpleNamespace(fired=end == "window closed")
+    )
+    out = tmp_path / "h.yaml"
+    write_mask(str(out), {0: (10.0, "tree"), 90: (20.0, "tree"), 180: (5.0, "tree")}, [], {})
+    good = out.read_text()
+    for lost in ("2 columns", "0 columns", "0 columns"):  # within one second: no name twice
+        try:
+            cli.cmd_sweep(MagicMock(), _SWEEP_CFG, _sweep_args(out))
+            code = 0
+        except SystemExit as e:
+            code = e.code
+        assert code == {"finished": 0, "abandoned": 2, "window closed": 3}[end]
+        said = capsys.readouterr().out
+        assert f"it has {lost}" in said
+        assert any(str(p) in said for p in tmp_path.glob("h.*.yaml"))
+    kept = [p for p in tmp_path.glob("h.*.yaml")]
+    assert len(kept) == 3 and sorted(load_columns(str(out))[1]) == [90]
+    assert [p.read_text() for p in kept].count(good) == 1
+
+
+@pytest.mark.parametrize("azimuths", [None, "90,270"])
+def test_a_dry_run_writes_nothing(tmp_path, monkeypatch, azimuths):
+    """It wrote made-up "open, alt 0" columns over a good mask."""
+    from unittest.mock import MagicMock
+
+    from terminus import cli
+    from terminus.config import SWEEP_DEFAULTS
+
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "h.yaml"
+    args = _sweep_args(out, azimuths)
+    args.dry_run = True
+    cfg = {"site": _SWEEP_CFG["site"], "sweep": dict(SWEEP_DEFAULTS)}
+    cli.cmd_sweep(MagicMock(min_alt_deg=0.0, escape_floor_deg=0.0), cfg, args)
+    assert list(tmp_path.iterdir()) == []
+    write_mask(str(out), {0: (10.0, "tree")}, [], _SWEEP_CFG["site"])
+    good = out.read_text()
+    cli.cmd_sweep(MagicMock(min_alt_deg=0.0, escape_floor_deg=0.0), cfg, args)
+    assert out.read_text() == good and list(tmp_path.iterdir()) == [out]
+
+
+def test_a_range_past_north_goes_on_from_zero():
+    from terminus import Sky, run_sweep
+    from terminus.config import SWEEP_DEFAULTS
+
+    seen = []
+    for start, end in ((350, 370), (-10, 10), (0, 360)):
+        mask, skipped, _ = run_sweep(
+            None, Sky(39.79, -104.89), {**SWEEP_DEFAULTS, "az_step": 10}, start, end, dry=True
+        )
+        seen.append(sorted([*mask, *skipped]))
+    assert seen == [[0, 10, 350], [0, 10, 350], list(range(0, 360, 10))]
+
+
+def test_refinement_goes_across_north(monkeypatch):
+    from unittest.mock import MagicMock
+
+    import terminus.sweep as sweep
+    from terminus import Sky
+    from terminus.config import SWEEP_DEFAULTS
+
+    def scan(ptr, sc, az, *args, **kwargs):
+        return (40.0 if az < 180 else 5.0), "ok", "tree", []  # an edge at north
+
+    monkeypatch.setattr(sweep, "scan_horizon", scan)
+    monkeypatch.setattr(sweep, "column_touches_sun", lambda *a: False)
+    monkeypatch.setattr(sweep.Pointer, "point_to", lambda self, az, alt: (az, alt))
+    monkeypatch.setattr(sweep.Sky, "sun", lambda self, when=None: (180.0, 40.0))
+    monkeypatch.setattr(sweep, "set_channel", lambda *a: None)
+    monkeypatch.setattr(sweep, "sky_reference", lambda frame: 100.0)
+    cfg = {**SWEEP_DEFAULTS, "az_step": 10, "az_refine_deg": 2}
+    sky = Sky(39.79, -104.89)
+    past = sweep.run_sweep(MagicMock(min_alt_deg=0.0, escape_floor_deg=0.0), sky, cfg, 350, 370)
+    assert set(past[0]) == {350, 355, 358, 0, 10}
+
+
+def test_a_mask_behind_a_link_is_kept_and_replaced_there(tmp_path):
+    from terminus.export import keep_old_mask
+
+    (tmp_path / "real").mkdir()
+    real, link = tmp_path / "real" / "m.yaml", tmp_path / "h.yaml"
+    write_mask(str(real), {0: (10.0, "tree")}, [], {})
+    good = real.read_text()
+    link.symlink_to(real)
+    write_mask(str(link), {0: (10.0, "tree")}, [], {})
+    assert link.is_symlink() and real.read_text() == good
+    keep_old_mask(str(link), {})
+    write_mask(str(link), {5: (1.0, "tree")}, [], {})
+    assert link.is_symlink() and "5: {" in real.read_text()
+    (kept,) = (tmp_path / "real").glob("m.*.yaml")
+    assert kept.read_text() == good and not kept.is_symlink()
+
+
+def test_a_failed_write_leaves_the_mask_there_was(tmp_path, monkeypatch):
+    from terminus import export
+
+    out = tmp_path / "h.yaml"
+    write_mask(str(out), {0: (10.0, "tree")}, [], {})
+    good = out.read_text()
+
+    def full(*args):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(export.os, "replace", full)
+    with pytest.raises(OSError, match="no space"):
+        write_mask(str(out), {5: (1.0, "tree")}, [], {})
+    assert out.read_text() == good
+
+
+def test_a_file_that_is_no_mask_is_kept_too(tmp_path, capsys):
+    from terminus.export import keep_old_mask
+
+    for i, text in enumerate(("good", "horizon: [1, 2]", "a: [", "horizon: {0: {typ: x}}", "")):
+        out = tmp_path / f"m{i}.yaml"
+        out.write_text(text)
+        keep_old_mask(str(out), {})
+        (kept,) = tmp_path.glob(f"m{i}.*.yaml")
+        assert kept.read_text() == text and not out.exists()
+        assert "unknown number" in capsys.readouterr().out
+
+
+def test_a_range_merges_and_a_full_circle_does_not(tmp_path, monkeypatch, capsys):
+    from unittest.mock import MagicMock
+
+    from terminus import cli
+    from terminus.export import MaskError, load_columns
+
+    found = {350: (1.0, "tree"), 0: (2.0, "tree")}
+
+    def run_sweep(*args, **kwargs):
+        said.append(capsys.readouterr().out)  # before the first move
+        return found, [5], {}
+
+    said = []
+    monkeypatch.setattr(cli, "run_sweep", run_sweep)
+    out = tmp_path / "h.yaml"
+    old = {0: (10.0, "tree"), 90: (20.0, "tree")}
+    args = _sweep_args(out)
+    args.az_start, args.az_end = 350, 360
+    when = {"measured": "2026-10-06", "patched": ["2026-11-01", "2026-12-01"]}
+    write_mask(str(out), old, [], {**_SWEEP_CFG["site"], **when})
+    cli.cmd_sweep(MagicMock(), _SWEEP_CFG, args)
+    for part in (str(out), "2026-10-06", "added to 2026-12-01", "0 m from", "give a new --out"):
+        assert part in said[0]
+    meta, cols = load_columns(str(out))
+    assert meta["skipped_az"] == [5]
+    assert {az: c["alt"] for az, c in cols.items()} == {0: 2.0, 90: 20.0, 350: 1.0}
+    assert list(tmp_path.glob("h.*.yaml")) == []
+    for site in ({"lat": 39.80, "lon": -104.89}, {}):  # another place, or nobody knows where
+        write_mask(str(out), old, [], site)
+        good = out.read_text()
+        with pytest.raises(MaskError, match="refusing to merge"):
+            cli.cmd_sweep(MagicMock(), _SWEEP_CFG, args)
+        assert out.read_text() == good
+    args.az_start, args.az_end = 0, 350
+    cli.cmd_sweep(MagicMock(), _SWEEP_CFG, args)
+    assert 90 not in load_columns(str(out))[1]
 
 
 @pytest.mark.parametrize("what", ["a range behind the Sun", "the pointing cannot be read"])
@@ -3465,7 +3642,6 @@ def test_a_sweep_that_measures_nothing_keeps_the_mask_there_was(tmp_path, monkey
     sc.is_eq_mode.return_value = True
     sc.capture_rgb.side_effect = OSError("no frame")
     args = _sweep_args(out)
-    args.dry_run = False
     if what == "a range behind the Sun":
         sun = int(Sky(39.79, -104.89).sun()[0])
         args.az_start, args.az_end = sun - 10, sun + 10
@@ -3473,11 +3649,15 @@ def test_a_sweep_that_measures_nothing_keeps_the_mask_there_was(tmp_path, monkey
     else:
         sc.equ_coord.return_value = None
     cfg = {"site": _SWEEP_CFG["site"], "sweep": dict(SWEEP_DEFAULTS)}
+    write_mask(str(out), {0: (10.0, "tree")}, [], _SWEEP_CFG["site"])
+    good = out.read_text()
     for there in (True, False):
-        out.write_text("good") if there else out.unlink()
+        if not there:
+            out.unlink()
         with pytest.raises(SeestarError, match="no column could be measured.*not written"):
             cli.cmd_sweep(sc, cfg, args)
-        assert out.read_text() == "good" if there else not out.exists()
+        assert out.read_text() == good if there else not out.exists()
+    assert list(tmp_path.glob("h*.yaml")) == []
 
 
 @pytest.mark.parametrize("azimuths", [None, "90,270"])
@@ -3542,13 +3722,17 @@ def test_measure_horizon_that_measures_nothing_keeps_the_mask_there_was(tmp_path
     with pytest.raises(terminus.SeestarError, match="no column could be measured"):
         terminus.measure_horizon(out=str(out))
     assert out.read_text() == "good"
+    monkeypatch.setattr(terminus, "run_sweep", lambda *a, **k: ({0: (1.0, "tree")}, [], {}))
+    monkeypatch.setattr(terminus, "export_all", lambda *a: None)
+    terminus.measure_horizon(out=str(out))
+    assert [p.read_text() for p in tmp_path.glob("h.*.yaml")] == ["good"]
 
 
 def _sweep_args(out, azimuths=None):
     from types import SimpleNamespace
 
     return SimpleNamespace(
-        dry_run=True, out=str(out), frames=None, az_start=0, az_end=350,
+        dry_run=False, out=str(out), frames=None, az_start=0, az_end=350,
         no_export=True, azimuths=azimuths, stop_above_sun_alt=None,
     )  # fmt: skip
 
@@ -3677,7 +3861,7 @@ def test_a_truncated_sweep_is_visible_in_the_file_and_the_exit_code(tmp_path):
 
     def args(out, azimuths=None):
         return SimpleNamespace(
-            dry_run=True, out=str(out), frames=None, az_start=0, az_end=350,
+            dry_run=False, out=str(out), frames=None, az_start=0, az_end=350,
             no_export=True, azimuths=azimuths, stop_above_sun_alt=-12.0,
         )  # fmt: skip
 

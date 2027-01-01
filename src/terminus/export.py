@@ -35,6 +35,7 @@ so the image and the numbers beside it are one horizon rather than two.
 
 import datetime
 import math
+import os
 
 import yaml
 
@@ -84,6 +85,26 @@ def _column(value):
         return dict(value)
     alt, typ = value
     return {"alt": alt, "type": typ}
+
+
+def keep_old_mask(path, mask):
+    """Move the mask at `path`, if there is one, to a dated name of its own, and say what
+    `mask`, about to take its place, lacks. Never overwrites an earlier one."""
+    if not os.path.exists(path):
+        return
+    path = os.path.realpath(path)  # the mask itself, not a link to it
+    try:
+        lost = str(len(set(load_columns(path)[1]) - set(mask)))
+    except (AttributeError, KeyError, TypeError, ValueError, yaml.YAMLError, MaskError):
+        lost = "an unknown number of"  # not a mask we can read: kept all the same
+    root, ext = os.path.splitext(path)
+    stem = kept = f"{root}.{datetime.datetime.now():%Y-%m-%d-%H%M%S}"
+    n = 1
+    while os.path.exists(kept + ext):
+        n += 1
+        kept = f"{stem}-{n}"
+    os.rename(path, kept + ext)
+    print(f"kept the old mask as {kept + ext}; it has {lost} columns that the new one lacks")
 
 
 def write_mask(path, mask, skipped, meta):
@@ -158,8 +179,10 @@ def write_mask(path, mask, skipped, meta):
         lines.append(f"  {az}: {{{', '.join(parts)}}}")
     if skipped:
         lines.append(f"# skipped azimuths (Sun): {sorted(skipped)}")
-    with open(path, "w") as f:
+    path = os.path.realpath(path)  # through a link, not in place of it
+    with open(f"{path}.tmp", "w") as f:
         f.write("\n".join(lines) + "\n")
+    os.replace(f"{path}.tmp", path)  # a write that fails leaves the mask there was
 
 
 def load_mask(path):

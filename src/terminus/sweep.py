@@ -1800,7 +1800,10 @@ def run_sweep(
             log(f"could not seed sky reference: {e}", flush=True)
     ref_taken = time.time()
     if azimuths is None:
-        columns = list(range(int(az_start), int(az_end) + 1, cfg["az_step"]))
+        # Once round at most, and past north it goes on from 0.
+        columns = list(
+            dict.fromkeys(a % 360 for a in range(int(az_start), int(az_end) + 1, cfg["az_step"]))
+        )
     else:
         columns = sorted({int(round(a)) % 360 for a in azimuths})
     for az in columns:
@@ -1950,18 +1953,18 @@ def run_sweep(
         stopped = False
         while work and budget > 0 and not stopped:
             work = False
-            known = sorted(mask)
+            known = sorted(mask, key=lambda az: (az - columns[0]) % 360)  # across north too
             for a0, a1 in zip(known, known[1:], strict=False):
                 if should_stop is not None and should_stop():
                     log("stopping refinement: the observing window has closed", flush=True)
                     stopped = True
                     break
-                gap = a1 - a0
+                gap = (a1 - a0) % 360
                 if gap > 2 * cfg["az_step"]:
                     continue  # a Sun-skipped hole, not a measured neighbour
                 if gap / 2 < refine_to or abs(mask[a1]["alt"] - mask[a0]["alt"]) < trigger:
                     continue
-                mid = int(round((a0 + a1) / 2))
+                mid = int(round(a0 + gap / 2)) % 360
                 if mid in mask or budget <= 0:
                     continue
                 try:

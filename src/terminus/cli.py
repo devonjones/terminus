@@ -27,6 +27,7 @@ from .export import (
     default_meta,
     export_all,
     is_oriented,
+    keep_old_mask,
     load_columns,
     parse_pockets,
     write_mask,
@@ -370,6 +371,7 @@ def _check_mergeable(prior_meta, sky):
             "a few metres — so these are two different horizons. Write to a different "
             "--out."
         )
+    return moved
 
 
 def _az_list(value, field):
@@ -481,6 +483,9 @@ def _merge_meta(prior_meta, fresh, measured, skipped, present=None):
     return meta
 
 
+FULL_CIRCLE_SPAN = 350  # --az-start to --az-end as shipped: a whole circle, measured afresh
+
+
 def cmd_sweep(sc, cfg, args):
     if not sc.is_eq_mode() and not args.dry_run:
         raise SeestarError("not in EQ mode; terminus needs a polar-aligned EQ mount")
@@ -500,15 +505,23 @@ def cmd_sweep(sc, cfg, args):
             raise SeestarError("--azimuths was given but parsed to nothing")
         print(f"measuring {len(azimuths)} explicit columns: {sorted(azimuths)}")
 
-    # Merge, never replace. A targeted re-measure of four columns must not
-    # discard the thirty that were already good — that is the whole point of
-    # measuring a list rather than a range.
+    # Merge, never replace. A targeted re-measure of four columns, or of part of
+    # the circle, must not discard the thirty that were already good.
     prior, prior_meta = {}, {}
-    if azimuths and os.path.exists(out):
+    part = bool(azimuths) or args.az_end - args.az_start < FULL_CIRCLE_SPAN
+    if part and os.path.exists(out):
         prior_meta, prior_cols = load_columns(out)
-        _check_mergeable(prior_meta, sky)
+        moved = _check_mergeable(prior_meta, sky)
         prior = dict(prior_cols)
-        print(f"merging into {out} ({len(prior)} existing columns)")
+        when = prior_meta.get("measured", "on an unknown date")
+        if prior_meta.get("patched"):
+            when = f"{when}, last added to {prior_meta['patched'][-1]}"
+        print(
+            f"merging into {out}: {len(prior)} columns, measured {when}, {moved:.0f} m from "
+            "here as far as the recorded positions can tell.\n"
+            "This assumes that the tripod has not moved since, not even by a step. "
+            "For a new spot, stop now and give a new --out."
+        )
 
     aborted = None
     # Bound to a name rather than passed inline: after the run we ask it whether
@@ -535,23 +548,25 @@ def cmd_sweep(sc, cfg, args):
         # `partial` is None when the failure happened before any sweep state
         # existed — a goto that never arrived, raised from inside the slew.
         mask, skipped, profiles = e.partial or ({}, [], {})
-    if not args.dry_run:
-        try:
-            sc.stop_view()
-        except (OSError, SeestarError) as e:
-            # Never let this skip the save below. A scenery view left running is
-            # the documented precondition for the frozen-RTSP failure, so it is
-            # worth attempting and worth reporting — but the measurement matters
-            # more.
-            #
-            # BOTH types are needed. stop_view goes through client.call, which
-            # reconnects on a dropped socket; that path raises OSError from the
-            # socket itself but SeestarError when re-authentication fails or the
-            # re-entrancy guard trips. Catching only OSError left the second one
-            # skipping write_mask — the same bug one exception class over, and it
-            # would also have exited 1 rather than the 2 that means "abandoned
-            # but saved".
-            print(f"warning: could not stop the view ({e})", file=sys.stderr)
+    if args.dry_run:
+        print("dry run: nothing was measured and nothing is written")
+        return
+    try:
+        sc.stop_view()
+    except (OSError, SeestarError) as e:
+        # Never let this skip the save below. A scenery view left running is
+        # the documented precondition for the frozen-RTSP failure, so it is
+        # worth attempting and worth reporting — but the measurement matters
+        # more.
+        #
+        # BOTH types are needed. stop_view goes through client.call, which
+        # reconnects on a dropped socket; that path raises OSError from the
+        # socket itself but SeestarError when re-authentication fails or the
+        # re-entrancy guard trips. Catching only OSError left the second one
+        # skipping write_mask — the same bug one exception class over, and it
+        # would also have exited 1 rather than the 2 that means "abandoned
+        # but saved".
+        print(f"warning: could not stop the view ({e})", file=sys.stderr)
     stopped_early = bool(getattr(should_stop, "fired", False))
     if not mask and aborted is None and not stopped_early:
         why = "the lines above say why" if skipped else "there is none in the range asked for"
@@ -594,6 +609,7 @@ def cmd_sweep(sc, cfg, args):
         mask = merged
     else:
         meta = fresh
+        keep_old_mask(out, mask)
     write_mask(out, mask, skipped, meta)
     print(
         f"\nwrote {out} ({len(mask)} azimuths, {len(skipped)} skipped); review frames in {frames}/"
@@ -2474,7 +2490,12 @@ def main(argv=None):
         "obstruction type, and their profiles are saved with the channel so "
         "`orient --replay` judges them with the night judge.",
     )
-    sw.add_argument("--az-start", type=float, default=0)
+    sw.add_argument(
+        "--az-start",
+        type=float,
+        default=0,
+        help="first azimuth; less than the full circle merges into --out if it exists",
+    )
     sw.add_argument("--az-end", type=float, default=350)
     sw.add_argument("--out", default=None)
     sw.add_argument("--frames", default=None)
