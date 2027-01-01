@@ -92,6 +92,7 @@ def keep_old_mask(path, mask):
     `mask`, about to take its place, lacks. Never overwrites an earlier one."""
     if not os.path.exists(path):
         return
+    path = os.path.realpath(path)  # the mask itself, not a link to it
     try:
         lost = str(len(set(load_columns(path)[1]) - set(mask)))
     except (AttributeError, KeyError, TypeError, ValueError, yaml.YAMLError, MaskError):

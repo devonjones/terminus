@@ -3519,6 +3519,45 @@ def test_a_range_past_north_goes_on_from_zero():
     assert seen == [[0, 10, 350], [0, 10, 350], list(range(0, 360, 10))]
 
 
+def test_refinement_goes_across_north(monkeypatch):
+    from unittest.mock import MagicMock
+
+    import terminus.sweep as sweep
+    from terminus import Sky
+    from terminus.config import SWEEP_DEFAULTS
+
+    def scan(ptr, sc, az, *args, **kwargs):
+        return (40.0 if az < 180 else 5.0), "ok", "tree", []  # an edge at north
+
+    monkeypatch.setattr(sweep, "scan_horizon", scan)
+    monkeypatch.setattr(sweep, "column_touches_sun", lambda *a: False)
+    monkeypatch.setattr(sweep.Pointer, "point_to", lambda self, az, alt: (az, alt))
+    monkeypatch.setattr(sweep.Sky, "sun", lambda self, when=None: (180.0, 40.0))
+    monkeypatch.setattr(sweep, "set_channel", lambda *a: None)
+    monkeypatch.setattr(sweep, "sky_reference", lambda frame: 100.0)
+    cfg = {**SWEEP_DEFAULTS, "az_step": 10, "az_refine_deg": 2}
+    sky = Sky(39.79, -104.89)
+    past = sweep.run_sweep(MagicMock(min_alt_deg=0.0, escape_floor_deg=0.0), sky, cfg, 350, 370)
+    assert set(past[0]) == {350, 355, 358, 0, 10}
+
+
+def test_a_mask_behind_a_link_is_kept_and_replaced_there(tmp_path):
+    from terminus.export import keep_old_mask
+
+    (tmp_path / "real").mkdir()
+    real, link = tmp_path / "real" / "m.yaml", tmp_path / "h.yaml"
+    write_mask(str(real), {0: (10.0, "tree")}, [], {})
+    good = real.read_text()
+    link.symlink_to(real)
+    write_mask(str(link), {0: (10.0, "tree")}, [], {})
+    assert link.is_symlink() and real.read_text() == good
+    keep_old_mask(str(link), {})
+    write_mask(str(link), {5: (1.0, "tree")}, [], {})
+    assert link.is_symlink() and "5: {" in real.read_text()
+    (kept,) = (tmp_path / "real").glob("m.*.yaml")
+    assert kept.read_text() == good and not kept.is_symlink()
+
+
 def test_a_failed_write_leaves_the_mask_there_was(tmp_path, monkeypatch):
     from terminus import export
 
