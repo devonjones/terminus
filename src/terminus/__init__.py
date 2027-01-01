@@ -170,6 +170,8 @@ def measure_horizon(config_path="config.toml", az_start=0, az_end=350, out="hori
             sc, sky, cfg["sweep"], az_start, az_end, save_dir=os.path.splitext(out)[0] + "_frames"
         )
         sc.stop_view()
+        if not mask:
+            raise SeestarError(f"no column could be measured; {out} was not written")
         write_mask(
             out,
             mask,
@@ -178,8 +180,7 @@ def measure_horizon(config_path="config.toml", az_start=0, az_end=350, out="hori
                 round(sky.loc.lat.deg, 4), round(sky.loc.lon.deg, 4), cfg["sweep"], skipped
             ),
         )
-        if mask:
-            export_all(out, os.path.splitext(out)[0])
+        export_all(out, os.path.splitext(out)[0])
         return mask, skipped
     finally:
         sc.close()

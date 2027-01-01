@@ -576,6 +576,14 @@ def cmd_sweep(sc, cfg, args):
         az: dict(_column(col), type_source=("scope" if _column(col)["type"] else None))
         for az, col in mask.items()
     }
+    if not mask and aborted is None and not stopped_early:
+        raise SeestarError(
+            f"no column could be measured (the lines above say why); {out} was not written"
+        )
+    if not mask and not prior and os.path.exists(out):
+        why = aborted or "the observing window closed"
+        print(f"\nNOTHING WAS MEASURED: {why}\nkept the {out} there was", file=sys.stderr)
+        raise SystemExit(2 if aborted is not None else 3)
     if prior:
         merged = dict(prior)
         for az, col in mask.items():

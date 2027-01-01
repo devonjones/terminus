@@ -3447,6 +3447,82 @@ def test_a_full_sweep_still_replaces(tmp_path):
     assert sorted(cols) == [45], "a full sweep writes what it measured"
 
 
+@pytest.mark.parametrize("what", ["a range behind the Sun", "the pointing cannot be read"])
+def test_a_sweep_that_measures_nothing_keeps_the_mask_there_was(tmp_path, monkeypatch, what):
+    """Each of these replaced a good mask with an empty one and exited 0 (terminus-d3m)."""
+    from unittest.mock import MagicMock
+
+    from astropy.time import Time
+
+    import terminus.sweep as sweep
+    from terminus import SeestarError, Sky, cli
+    from terminus.config import SWEEP_DEFAULTS
+
+    monkeypatch.setattr(sweep, "_now", lambda: Time("2026-10-05T20:00:00"))
+    monkeypatch.setattr(sweep.time, "sleep", lambda s: None)
+    out = tmp_path / "h.yaml"
+    sc = MagicMock(min_alt_deg=0.0, escape_floor_deg=0.0)
+    sc.is_eq_mode.return_value = True
+    sc.capture_rgb.side_effect = OSError("no frame")
+    args = _sweep_args(out)
+    args.dry_run = False
+    if what == "a range behind the Sun":
+        sun = int(Sky(39.79, -104.89).sun()[0])
+        args.az_start, args.az_end = sun - 10, sun + 10
+        sc.equ_coord.return_value = (4.0, 20.0)
+    else:
+        sc.equ_coord.return_value = None
+    cfg = {"site": _SWEEP_CFG["site"], "sweep": dict(SWEEP_DEFAULTS)}
+    for there in (True, False):
+        out.write_text("good") if there else out.unlink()
+        with pytest.raises(SeestarError, match="no column could be measured.*not written"):
+            cli.cmd_sweep(sc, cfg, args)
+        assert out.read_text() == "good" if there else not out.exists()
+
+
+@pytest.mark.parametrize("fired, code", [(False, 2), (True, 3)])
+def test_a_sweep_cut_short_before_any_column_keeps_the_mask_there_was(
+    tmp_path, monkeypatch, capsys, fired, code
+):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from terminus import cli
+    from terminus.sweep import PointingError
+
+    def run_sweep(*args, **kwargs):
+        if fired:
+            return {}, [], {}
+        raise PointingError("the mount is not tracking commands")
+
+    monkeypatch.setattr(cli, "run_sweep", run_sweep)
+    monkeypatch.setattr(cli, "_sun_deadline", lambda *a: SimpleNamespace(fired=fired))
+    out = tmp_path / "h.yaml"
+    out.write_text("good")
+    with pytest.raises(SystemExit) as e:
+        cli.cmd_sweep(MagicMock(), _SWEEP_CFG, _sweep_args(out))
+    assert e.value.code == code and out.read_text() == "good"
+    said = capsys.readouterr().err
+    assert ("window closed" if fired else "not tracking commands") in said and "kept the" in said
+
+
+def test_measure_horizon_that_measures_nothing_keeps_the_mask_there_was(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    import terminus
+
+    monkeypatch.setattr(
+        terminus, "load_config", lambda path: {"host": "h", "pem": "k", **_SWEEP_CFG}
+    )
+    monkeypatch.setattr(terminus, "Seestar", MagicMock())
+    monkeypatch.setattr(terminus, "run_sweep", lambda *a, **k: ({}, [0], {}))
+    out = tmp_path / "h.yaml"
+    out.write_text("good")
+    with pytest.raises(terminus.SeestarError, match="no column could be measured"):
+        terminus.measure_horizon(out=str(out))
+    assert out.read_text() == "good"
+
+
 def _sweep_args(out, azimuths=None):
     from types import SimpleNamespace
 
