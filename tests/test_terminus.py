@@ -3479,10 +3479,10 @@ def test_a_replaced_mask_is_kept_every_time(tmp_path, monkeypatch, capsys, end):
         assert code == {"finished": 0, "abandoned": 2, "window closed": 3}[end]
         said = capsys.readouterr().out
         assert f"it has {lost}" in said
+        assert any(str(p) in said for p in tmp_path.glob("h.*.yaml"))
     kept = [p for p in tmp_path.glob("h.*.yaml")]
     assert len(kept) == 3 and sorted(load_columns(str(out))[1]) == [90]
     assert [p.read_text() for p in kept].count(good) == 1
-    assert all(p.name in said for p in [max(kept, key=lambda p: (len(p.name), p.name))])
 
 
 @pytest.mark.parametrize("azimuths", [None, "90,270"])
@@ -3506,6 +3506,35 @@ def test_a_dry_run_writes_nothing(tmp_path, monkeypatch, azimuths):
     assert out.read_text() == good and list(tmp_path.iterdir()) == [out]
 
 
+def test_a_range_past_north_goes_on_from_zero():
+    from terminus import Sky, run_sweep
+    from terminus.config import SWEEP_DEFAULTS
+
+    seen = []
+    for start, end in ((350, 370), (-10, 10), (0, 360)):
+        mask, skipped, _ = run_sweep(
+            None, Sky(39.79, -104.89), {**SWEEP_DEFAULTS, "az_step": 10}, start, end, dry=True
+        )
+        seen.append(sorted([*mask, *skipped]))
+    assert seen == [[0, 10, 350], [0, 10, 350], list(range(0, 360, 10))]
+
+
+def test_a_failed_write_leaves_the_mask_there_was(tmp_path, monkeypatch):
+    from terminus import export
+
+    out = tmp_path / "h.yaml"
+    write_mask(str(out), {0: (10.0, "tree")}, [], {})
+    good = out.read_text()
+
+    def full(*args):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(export.os, "replace", full)
+    with pytest.raises(OSError, match="no space"):
+        write_mask(str(out), {5: (1.0, "tree")}, [], {})
+    assert out.read_text() == good
+
+
 def test_a_file_that_is_no_mask_is_kept_too(tmp_path, capsys):
     from terminus.export import keep_old_mask
 
@@ -3518,20 +3547,29 @@ def test_a_file_that_is_no_mask_is_kept_too(tmp_path, capsys):
         assert "unknown number" in capsys.readouterr().out
 
 
-def test_a_range_merges_and_a_full_circle_does_not(tmp_path, monkeypatch):
+def test_a_range_merges_and_a_full_circle_does_not(tmp_path, monkeypatch, capsys):
     from unittest.mock import MagicMock
 
     from terminus import cli
     from terminus.export import MaskError, load_columns
 
-    found = {350: (1.0, "tree"), 360: (2.0, "tree")}
-    monkeypatch.setattr(cli, "run_sweep", lambda *a, **k: (found, [365], {}))
+    found = {350: (1.0, "tree"), 0: (2.0, "tree")}
+
+    def run_sweep(*args, **kwargs):
+        said.append(capsys.readouterr().out)  # before the first move
+        return found, [5], {}
+
+    said = []
+    monkeypatch.setattr(cli, "run_sweep", run_sweep)
     out = tmp_path / "h.yaml"
     old = {0: (10.0, "tree"), 90: (20.0, "tree")}
     args = _sweep_args(out)
     args.az_start, args.az_end = 350, 360
-    write_mask(str(out), old, [], _SWEEP_CFG["site"])
+    when = {"measured": "2026-10-06", "patched": ["2026-11-01", "2026-12-01"]}
+    write_mask(str(out), old, [], {**_SWEEP_CFG["site"], **when})
     cli.cmd_sweep(MagicMock(), _SWEEP_CFG, args)
+    for part in (str(out), "2026-10-06", "added to 2026-12-01", "0 m from", "give a new --out"):
+        assert part in said[0]
     meta, cols = load_columns(str(out))
     assert meta["skipped_az"] == [5]
     assert {az: c["alt"] for az, c in cols.items()} == {0: 2.0, 90: 20.0, 350: 1.0}
@@ -3645,6 +3683,10 @@ def test_measure_horizon_that_measures_nothing_keeps_the_mask_there_was(tmp_path
     with pytest.raises(terminus.SeestarError, match="no column could be measured"):
         terminus.measure_horizon(out=str(out))
     assert out.read_text() == "good"
+    monkeypatch.setattr(terminus, "run_sweep", lambda *a, **k: ({0: (1.0, "tree")}, [], {}))
+    monkeypatch.setattr(terminus, "export_all", lambda *a: None)
+    terminus.measure_horizon(out=str(out))
+    assert [p.read_text() for p in tmp_path.glob("h.*.yaml")] == ["good"]
 
 
 def _sweep_args(out, azimuths=None):

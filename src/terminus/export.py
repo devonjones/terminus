@@ -178,8 +178,10 @@ def write_mask(path, mask, skipped, meta):
         lines.append(f"  {az}: {{{', '.join(parts)}}}")
     if skipped:
         lines.append(f"# skipped azimuths (Sun): {sorted(skipped)}")
-    with open(path, "w") as f:
+    path = os.path.realpath(path)  # through a link, not in place of it
+    with open(f"{path}.tmp", "w") as f:
         f.write("\n".join(lines) + "\n")
+    os.replace(f"{path}.tmp", path)  # a write that fails leaves the mask there was
 
 
 def load_mask(path):

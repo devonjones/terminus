@@ -371,6 +371,7 @@ def _check_mergeable(prior_meta, sky):
             "a few metres — so these are two different horizons. Write to a different "
             "--out."
         )
+    return moved
 
 
 def _az_list(value, field):
@@ -510,9 +511,17 @@ def cmd_sweep(sc, cfg, args):
     part = bool(azimuths) or args.az_end - args.az_start < FULL_CIRCLE_SPAN
     if part and os.path.exists(out):
         prior_meta, prior_cols = load_columns(out)
-        _check_mergeable(prior_meta, sky)
+        moved = _check_mergeable(prior_meta, sky)
         prior = dict(prior_cols)
-        print(f"merging into {out} ({len(prior)} existing columns)")
+        when = prior_meta.get("measured", "on an unknown date")
+        if prior_meta.get("patched"):
+            when = f"{when}, last added to {prior_meta['patched'][-1]}"
+        print(
+            f"merging into {out}: {len(prior)} columns, measured {when}, {moved:.0f} m from "
+            "here as far as the recorded positions can tell.\n"
+            "This assumes that the tripod has not moved since, not even by a step. "
+            "For a new spot, stop now and give a new --out."
+        )
 
     aborted = None
     # Bound to a name rather than passed inline: after the run we ask it whether
@@ -573,7 +582,6 @@ def cmd_sweep(sc, cfg, args):
         print(f"wrote {prof_path} (raw column brightness profiles)")
     lat = sky.loc.lat.deg
     lon = sky.loc.lon.deg
-    skipped = [az % 360 for az in skipped]  # a range may run past north
     fresh = default_meta(round(lat, 4), round(lon, 4), cfg["sweep"], skipped)
     # A run the window closed on is NOT a finished sweep, and the mask has to say
     # so itself. The log line is not enough: the file outlives the terminal, and
@@ -587,7 +595,7 @@ def cmd_sweep(sc, cfg, args):
     # Stamped here rather than in run_sweep so its (alt, type) contract, which
     # several callers and tests depend on, stays as it was.
     mask = {
-        az % 360: dict(_column(col), type_source=("scope" if _column(col)["type"] else None))
+        az: dict(_column(col), type_source=("scope" if _column(col)["type"] else None))
         for az, col in mask.items()
     }
     if prior:

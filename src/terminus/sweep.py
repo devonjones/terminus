@@ -1800,7 +1800,10 @@ def run_sweep(
             log(f"could not seed sky reference: {e}", flush=True)
     ref_taken = time.time()
     if azimuths is None:
-        columns = list(range(int(az_start), int(az_end) + 1, cfg["az_step"]))
+        # Once round at most, and past north it goes on from 0.
+        columns = list(
+            dict.fromkeys(a % 360 for a in range(int(az_start), int(az_end) + 1, cfg["az_step"]))
+        )
     else:
         columns = sorted({int(round(a)) % 360 for a in azimuths})
     for az in columns:
