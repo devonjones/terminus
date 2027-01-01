@@ -7,12 +7,41 @@ import pytest
 
 from terminus import cli
 from terminus.client import Seestar, SeestarError, jnow_to_icrs
-from terminus.sweep import Sky
+from terminus.sweep import Sky, ang_sep
 
 SOLVED = {"state": "complete", "ra_dec": [5.635809, 34.182613], "duration_ms": 3325}
-
-
 NO_DATA = {"error": "no solve data", "code": 215}
+
+# What an S50 really answered on 2027-01-01 with M97 in view: the stack's earlier solve, then
+# start_solve's, first as it said "complete" and about a second later.
+EARLIER = {
+    "ra_dec": [11.271546, 54.899135],
+    "fov": [0.714028, 1.269063],
+    "focal_len": 251.384537,
+    "angle": 0.339005,
+    "image_id": 921,
+    "state": "complete",
+    "star_number": 1189,
+    "duration_ms": 3302,
+}
+FINAL = {
+    "ra_dec": [11.27219, 54.857846],
+    "fov": [0.714177, 1.269025],
+    "focal_len": 251.392136,
+    "angle": 0.445999,
+    "image_id": 65535,
+    "state": "complete",
+    "star_number": 1135,
+    "duration_ms": 3331,
+}
+NOT_FINAL = FINAL | {"angle": 179.554001, "duration_ms": 0}
+PA_IDLE = {
+    "state": "idle",
+    "state_code": 0,
+    "auto_move": True,
+    "auto_update": False,
+    "paused": True,
+}
 
 
 def native(monkeypatch, before, after=(), start=None):
@@ -56,12 +85,27 @@ def test_the_same_answer_twice_counts_once_a_new_solve_was_seen(monkeypatch):
     assert np.allclose(sc.solve(), jnow_to_icrs(*SOLVED["ra_dec"]), atol=1e-5)
 
 
+def test_a_real_solve_is_read_once_it_is_final_and_lands_on_its_target(monkeypatch):
+    replies = [NO_DATA, NO_DATA, ok(NOT_FINAL), ok(NOT_FINAL), ok(FINAL)]
+    sc = native(monkeypatch, ok(EARLIER), replies)
+    ra, dec = sc.solve()
+    assert sc.sent.count("get_solve_result") == 6  # the one before the start, then all five
+    # M97, the target, in J2000. As if the answer were J2000 already it would be 0.27 deg off.
+    assert ang_sep(ra * 15, dec, 11.24659 * 15, 55.019) < 0.1
+
+
+def test_a_result_that_never_becomes_final_is_not_used(monkeypatch):
+    with pytest.raises(SeestarError, match="no plate solve"):
+        native(monkeypatch, NO_DATA, [ok(NOT_FINAL)]).solve(timeout=0.05)
+
+
 @pytest.mark.parametrize(
     "before, why",
     [
         ({"timeout": "get_solve_result"}, "last solved"),
         ({"error": "fail to operate", "code": 207}, "last solved"),
         (ok({"state": "solving"}), "already"),
+        (ok(NOT_FINAL), "already"),  # it turned into FINAL after the next start_solve
     ],
 )
 def test_no_solve_starts_while_old_and_new_cannot_be_told_apart(monkeypatch, before, why):
@@ -84,7 +128,7 @@ def test_no_polar_error_is_not_confused_with_an_unread_one():
     sc = Seestar.__new__(Seestar)
     sc.call = lambda m: ok({"pa_error": {"total": 1.79, "x": -1.75, "y": 0.39}})
     assert sc.polar_error() == (1.79, -1.75, 0.39)
-    sc.call = lambda m: ok({"state": "idle"})
+    sc.call = lambda m: ok(PA_IDLE)
     assert sc.polar_error() is None
     sc.call = lambda m: {"timeout": m}
     with pytest.raises(SeestarError, match="did not report"):
