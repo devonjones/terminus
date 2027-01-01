@@ -237,6 +237,52 @@ class Seestar:
         about east (az 88 alt 4, 2026-10-05). Over Alpaca, Unpark does not open it."""
         return self.call("scope_move_to_horizon")
 
+    def polar_error(self):
+        """The polar error (total, x, y) in degrees the scope reports now, or None if it has none."""
+        reply = self.call("get_3p_pa_state")
+        if not isinstance(reply.get("result"), dict):
+            raise SeestarError(f"the scope did not report its polar alignment: {reply}")
+        e = reply["result"].get("pa_error")
+        return (e["total"], e["x"], e["y"]) if e else None
+
+    def solve(self, timeout=60):
+        """Plate solve the live star view: where the tube points, (ra_hours, dec_deg) in ICRS.
+
+        Measured on an S50 on 2027-01-01: about 3 s, the answer is JNow, and the mount's own
+        position is not changed by it. "No solve data" (code 215) while polling means not yet.
+        A "complete" with duration_ms 0 is not final yet.
+        """
+        # The scope may still hold the last solve's answer: note it, so it is not taken for this one's.
+        reply = self.call("get_solve_result")
+        old = reply.get("result")
+        if not isinstance(old, dict) and reply.get("code") != 215:  # 215: no solve data
+            raise SeestarError(f"the scope did not say what it last solved: {reply}")
+        # A "complete" that is not final yet still changes, and would pass for a new answer.
+        unfinished = old and old.get("state") == "complete" and old.get("duration_ms") == 0
+        if old and (old.get("state") == "solving" or unfinished):
+            raise SeestarError("the scope is already plate solving; try again when it is done")
+        started = self.call("start_solve")
+        if not _zero(started.get("code")):
+            raise SeestarError(f"the scope refused to plate solve: {started}")
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            time.sleep(1)
+            reply = self.call("get_solve_result")
+            r = reply.get("result")
+            if reply.get("code") == 215:  # the old answer is gone: the next one is new
+                old = None
+            if not isinstance(r, dict) or r == old:
+                continue
+            old = None
+            if r.get("state") == "fail":
+                raise SeestarError(
+                    f"the plate solve failed ({r.get('star_number', 'unknown')} stars found): "
+                    "cloud, focus, or terrain in the view?"
+                )
+            if r.get("state") == "complete" and r.get("ra_dec") and r.get("duration_ms"):
+                return jnow_to_icrs(*r["ra_dec"])
+        raise SeestarError(f"no plate solve after {timeout} s")
+
     # ---- imaging ---------------------------------------------------------
     def start_view(self, mode="scenery"):
         return self.call("iscope_start_view", {"mode": mode})
