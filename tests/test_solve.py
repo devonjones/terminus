@@ -13,7 +13,7 @@ SOLVED = {"state": "complete", "ra_dec": [5.635809, 34.182613], "duration_ms": 3
 NO_DATA = {"error": "no solve data", "code": 215}
 
 # What an S50 really answered on 2027-01-01 with M97 in view: the stack's earlier solve, then
-# start_solve's, first as it said "complete" and about a second later.
+# start_solve's as it first said "complete", and a second later, after another start_solve.
 EARLIER = {
     "ra_dec": [11.271546, 54.899135],
     "fov": [0.714028, 1.269063],
@@ -68,8 +68,9 @@ def ok(result):
 
 
 def test_a_solve_waits_for_the_answer_and_converts_it_from_jnow(monkeypatch):
-    solving = ok({"state": "solving", "star_number": 57, "ra_dec": [1.0, 1.0]})
-    sc = native(monkeypatch, NO_DATA, [NO_DATA, {"timeout": "x"}, solving, ok(SOLVED)])
+    solving = ok({"state": "solving", "ra_dec": [1.0, 1.0], "duration_ms": 900})
+    nowhere = ok({"state": "complete", "duration_ms": 900})
+    sc = native(monkeypatch, NO_DATA, [NO_DATA, {"timeout": "x"}, solving, nowhere, ok(SOLVED)])
     assert np.allclose(sc.solve(), jnow_to_icrs(*SOLVED["ra_dec"]), atol=1e-5)
     assert sc.sent[:2] == ["get_solve_result", "start_solve"]  # the old answer is read first
 
@@ -113,6 +114,13 @@ def test_no_solve_starts_while_old_and_new_cannot_be_told_apart(monkeypatch, bef
     with pytest.raises(SeestarError, match=why):
         sc.solve()
     assert "start_solve" not in sc.sent
+
+
+def test_the_same_failure_twice_is_told_as_a_failure(monkeypatch):
+    """A stored failure is no solve in progress, and "no solve data" says it has been dropped."""
+    failed = ok({"state": "fail", "star_number": 0, "duration_ms": 0})
+    with pytest.raises(SeestarError, match="failed .0 stars"):
+        native(monkeypatch, failed, [NO_DATA, failed]).solve()
 
 
 def test_a_failed_refused_or_silent_solve_is_an_error(monkeypatch):

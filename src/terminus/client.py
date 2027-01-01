@@ -250,7 +250,7 @@ class Seestar:
 
         Measured on an S50 on 2027-01-01: about 3 s, the answer is JNow, and the mount's own
         position is not changed by it. "No solve data" (code 215) while polling means not yet.
-        "complete" comes about a second before the result is final, with duration_ms 0.
+        A "complete" with duration_ms 0 is not final yet.
         """
         # The scope may still hold the last solve's answer: note it, so it is not taken for this one's.
         reply = self.call("get_solve_result")
@@ -258,7 +258,8 @@ class Seestar:
         if not isinstance(old, dict) and reply.get("code") != 215:  # 215: no solve data
             raise SeestarError(f"the scope did not say what it last solved: {reply}")
         # A "complete" that is not final yet still changes, and would pass for a new answer.
-        if old and (old.get("state") == "solving" or old.get("duration_ms") == 0):
+        unfinished = old and old.get("state") == "complete" and old.get("duration_ms") == 0
+        if old and (old.get("state") == "solving" or unfinished):
             raise SeestarError("the scope is already plate solving; try again when it is done")
         started = self.call("start_solve")
         if not _zero(started.get("code")):
@@ -266,7 +267,10 @@ class Seestar:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             time.sleep(1)
-            r = self.call("get_solve_result").get("result")
+            reply = self.call("get_solve_result")
+            r = reply.get("result")
+            if reply.get("code") == 215:  # the old answer is gone: the next one is new
+                old = None
             if not isinstance(r, dict) or r == old:
                 continue
             old = None
